@@ -1,0 +1,296 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AndroidLayouts">
+    <shared>
+      <config />
+    </shared>
+  </component>
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="NONE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="0accd4d6-7f82-4446-9ff3-0a3889bbbf6d" name="Changes" comment="">
+      <change afterPath="$PROJECT_DIR$/.idea/appInsightsSettings.xml" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/.idea/deviceManager.xml" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/.idea/libraries/Dart_Packages.xml" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/.idea/vcs.xml" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/bkash.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/default_room_bg.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/google_logo.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/logo.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/nagad.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/rocket.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/assets/images/seat_throne.png" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/game plugin.txt" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/api/wallet_apiX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/models/chat_messageX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/services/announcement_service.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/services/device_id_service.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/widgets/banner_ad_widget.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/widgets/interstitial_ad_manager.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/widgets/popup_banner_overlay.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/core/widgets/stable_insets.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/auth/screens/forgot_password_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/go_live/screens/go_live_setup_screenB.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/go_live/screens/go_live_setup_screenX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/leaderboard/leaderboard_screenX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/level/screens/level_screenX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/animated_emoji.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/audio_seat_boardX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlayX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/floating_hearts.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/profile/screens/profile_screenB.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/profile/screens/profile_screenX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/self_earning/self_earning_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/shop/api/frame_apiX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/shop/screens/shop_screenX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/splash/splash_screenX.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/wallet/models/withdraw_models.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/wallet/screens/withdraw_screen.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/wallet/widgets/method_logo.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/lib/features/wallet/widgets/withdraw_request_tile.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/libraries/Dart_SDK.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/libraries/Dart_SDK.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/build.gradle.kts" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/build.gradle.kts" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/google-services.json" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/google-services.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/kotlin/com/example/kinglive/MainActivity.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/kotlin/com/example/kinglive/MainActivity.kt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/drawable-hdpi/ic_launcher_foreground.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/drawable-hdpi/ic_launcher_foreground.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/drawable-mdpi/ic_launcher_foreground.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/drawable-mdpi/ic_launcher_foreground.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/drawable-xhdpi/ic_launcher_foreground.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/drawable-xhdpi/ic_launcher_foreground.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/drawable-xxhdpi/ic_launcher_foreground.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/drawable-xxhdpi/ic_launcher_foreground.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/mipmap-hdpi/ic_launcher.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/mipmap-hdpi/ic_launcher.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/mipmap-mdpi/ic_launcher.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/mipmap-mdpi/ic_launcher.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/mipmap-xhdpi/ic_launcher.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/res/values/strings.xml" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/res/values/strings.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/assets/images/LogoKingLive.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/assets/images/LogoKingLive1.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/assets/images/dexo_logo.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/assets/images/dexo_logo1.png" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/firebase.json" beforeDir="false" afterPath="$PROJECT_DIR$/firebase.json" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-20x20@3x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-29x29@3x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-40x40@3x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-50x50@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-50x50@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-50x50@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-50x50@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-57x57@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-57x57@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-57x57@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-57x57@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-72x72@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-72x72@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-72x72@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-72x72@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@1x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-76x76@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-83.5x83.5@2x.png" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/ios/Runner/Info.plist" beforeDir="false" afterPath="$PROJECT_DIR$/ios/Runner/Info.plist" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/kinglive.iml" beforeDir="false" afterPath="$PROJECT_DIR$/kinglive.iml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib.zip" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/api/api_client.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/api/api_client.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/api/auth_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/api/auth_api.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/api/gift_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/api/gift_api.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/api/room_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/api/room_api.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/api/wallet_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/api/wallet_api.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/constants/api_constants.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/constants/api_constants.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/di/injection.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/di/injection.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/app_user.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/app_user.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/chat_message.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/chat_message.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/live_room.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/live_room.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/notification_item.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/notification_item.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/pk_session.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/pk_session.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/room_seat.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/room_seat.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/router/app_router.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/router/app_router.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/services/agora_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/agora_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/services/beauty_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/beauty_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/services/foreground_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/foreground_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/services/push_notification_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/push_notification_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/services/realtime_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/realtime_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/widgets/framed_avatar.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/widgets/framed_avatar.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/auth/bloc/auth_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/auth/bloc/auth_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/auth/screens/login_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/auth/screens/login_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/auth/screens/register_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/auth/screens/register_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/chat/api/chat_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/chat/api/chat_api.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/chat/bloc/chat_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/chat/bloc/chat_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/chat/models/dm_models.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/chat/models/dm_models.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/chat/screens/chat_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/chat/screens/chat_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/chat/screens/conversations_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/chat/screens/conversations_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/daily_reward/daily_reward_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/daily_reward/daily_reward_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/go_live/bloc/go_live_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/go_live/bloc/go_live_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/go_live/bloc/go_live_event.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/go_live/bloc/go_live_event.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/go_live/bloc/go_live_state.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/go_live/bloc/go_live_state.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/go_live/screens/go_live_setup_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/go_live/screens/go_live_setup_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/home/bloc/home_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/home/bloc/home_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/home/screens/home_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/home/screens/home_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/home/widgets/home_banner_slider.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/home/widgets/home_banner_slider.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/leaderboard/leaderboard_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/leaderboard/leaderboard_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/level/screens/level_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/level/screens/level_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_event.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_event.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_state.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_state.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/screens/live_room_feed_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/screens/live_room_feed_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/screens/live_room_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/screens/live_room_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/audio_seat_board.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/audio_seat_board.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/background_picker_panel.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/background_picker_panel.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/beauty_panel.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/beauty_panel.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlay.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlay.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/games_sheet.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/games_sheet.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/gift_animation_layer.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/gift_animation_layer.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/live_controls.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/live_controls.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/music_panel.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/music_panel.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/pk_invite_dialog.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/pk_invite_dialog.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/my_lives/my_lives_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/my_lives/my_lives_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/newsfeed/create_post_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/newsfeed/create_post_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/newsfeed/newsfeed_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/newsfeed/newsfeed_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/notifications/bloc/notification_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/notifications/bloc/notification_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/notifications/screens/notifications_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/notifications/screens/notifications_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/party_video/party_video_picker.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/party_video/party_video_picker.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/profile/bloc/profile_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/profile/bloc/profile_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/profile/screens/profile_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/profile/screens/profile_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/profile/widgets/avatar_widget.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/profile/widgets/avatar_widget.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/profile/widgets/followers_sheet.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/profile/widgets/followers_sheet.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/profile/widgets/short_profile_sheet.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/profile/widgets/short_profile_sheet.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/reels/screens/create_reel_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/reels/screens/create_reel_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/reels/screens/reels_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/reels/screens/reels_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/shop/api/frame_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shop/api/frame_api.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/shop/screens/shop_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shop/screens/shop_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/splash/splash_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/splash/splash_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/transactions/transactions_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/transactions/transactions_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/wallet/wallet_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/wallet/wallet_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/firebase_options.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/firebase_options.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/main.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/main.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/pubspec.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/pubspec.yaml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/test/widget_test.dart" beforeDir="false" afterPath="$PROJECT_DIR$/test/widget_test.dart" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="ClangdSettings">
+    <option name="formatViaClangd" value="false" />
+  </component>
+  <component name="FileEditorManager">
+    <leaf>
+      <file leaf-file-name="main.dart" pinned="false" current-in-tab="true">
+        <entry file="file://$PROJECT_DIR$/lib/main.dart">
+          <provider selected="true" editor-type-id="text-editor">
+            <state relative-caret-position="0">
+              <caret line="0" column="0" lean-forward="false" selection-start-line="0" selection-start-column="0" selection-end-line="0" selection-end-column="0" />
+            </state>
+          </provider>
+        </entry>
+      </file>
+    </leaf>
+  </component>
+  <component name="FileTemplateManagerImpl">
+    <option name="RECENT_TEMPLATES">
+      <list>
+        <option value="Dart File" />
+      </list>
+    </option>
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="ProblemsViewState">
+    <option name="showPreview" value="true" />
+  </component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 5
+}</component>
+  <component name="ProjectId" id="3FLrHWV6FljmTPb6FS4fOAilbTE" />
+  <component name="ProjectView">
+    <navigator currentView="ProjectPane" proportions="" version="1" />
+    <panes>
+      <pane id="ProjectPane">
+        <option name="show-excluded-files" value="false" />
+      </pane>
+    </panes>
+  </component>
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent"><![CDATA[{
+  "keyToString": {
+    "Flutter.main.dart.executor": "Run",
+    "ModuleVcsDetector.initialDetectionPerformed": "true",
+    "RunOnceActivity.ShowReadmeOnStart": "true",
+    "RunOnceActivity.TerminalTabsStorage.copyFrom.TerminalArrangementManager.252": "true",
+    "RunOnceActivity.cidr.known.project.marker": "true",
+    "RunOnceActivity.git.unshallow": "true",
+    "RunOnceActivity.readMode.enableVisualFormatting": "true",
+    "cf.first.check.clang-format": "false",
+    "cidr.known.project.marker": "true",
+    "com.google.services.firebase.aqiPopupShown": "true",
+    "dart.analysis.tool.window.visible": "false",
+    "git-widget-placeholder": "fix/live-room-phase2",
+    "io.flutter.project.isFirstOpen": "true",
+    "kotlin-language-version-configured": "true",
+    "last_opened_file_path": "F:/kinglive_flutter",
+    "settings.editor.selected.configurable": "AndroidSdkUpdater",
+    "show.migrate.to.gradle.popup": "false"
+  }
+}]]></component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="0accd4d6-7f82-4446-9ff3-0a3889bbbf6d" name="Changes" comment="" />
+      <created>1781865102546</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1781865102546</updated>
+    </task>
+    <servers />
+  </component>
+  <component name="ToolWindowManager">
+    <editor active="true" />
+    <layout>
+      <window_info id="Project" active="false" anchor="left" auto_hide="false" internal_type="DOCKED" type="DOCKED" visible="true" show_stripe_button="true" weight="0.25" sideWeight="0.5" order="0" side_tool="false" content_ui="combo" />
+    </layout>
+  </component>
+  <component name="XDebuggerManager">
+    <breakpoint-manager>
+      <breakpoints>
+        <line-breakpoint enabled="true" type="Dart">
+          <url>file://$PROJECT_DIR$/lib/main.dart</url>
+          <line>73</line>
+          <option name="timeStamp" value="1" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" type="Dart">
+          <url>file://$PROJECT_DIR$/lib/features/live_room/widgets/live_controls.dart</url>
+          <line>769</line>
+          <option name="timeStamp" value="5" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" type="Dart">
+          <url>file://$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlay.dart</url>
+          <line>450</line>
+          <option name="timeStamp" value="8" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" type="Dart">
+          <url>file://$PROJECT_DIR$/lib/features/wallet/widgets/withdraw_request_tile.dart</url>
+          <line>188</line>
+          <option name="timeStamp" value="9" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" type="Dart">
+          <url>file://$PROJECT_DIR$/lib/features/profile/screens/profile_screen.dart</url>
+          <line>1909</line>
+          <option name="timeStamp" value="10" />
+        </line-breakpoint>
+        <line-breakpoint enabled="true" type="Dart">
+          <url>file://$PROJECT_DIR$/lib/features/reels/screens/reels_screen.dart</url>
+          <line>131</line>
+          <option name="timeStamp" value="11" />
+        </line-breakpoint>
+      </breakpoints>
+    </breakpoint-manager>
+  </component>
+</project>

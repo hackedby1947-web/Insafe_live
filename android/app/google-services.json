@@ -1,0 +1,70 @@
+{
+  "project_info": {
+    "project_number": "464451645285",
+    "project_id": "kinglive-12",
+    "storage_bucket": "kinglive-12.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:464451645285:android:b3dcb1549d3a979a2fbb8c",
+        "android_client_info": {
+          "package_name": "com.kinglive.kinglivepro"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "464451645285-7383mvcd1htuutv9qmfgdb7ie7ptjimm.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.kinglive.kinglivepro",
+            "certificate_hash": "2936e7ed0923f38e96ced165ef4e9d76d83ca3f7"
+          }
+        },
+        {
+          "client_id": "464451645285-8ssl4n690lj05mtm86saealekh6r28ls.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.kinglive.kinglivepro",
+            "certificate_hash": "6df1a073c444976ce56d5b3ba97e96bc1d243415"
+          }
+        },
+        {
+          "client_id": "464451645285-bmt5867s31d2gmtbmaii4koj2rpp95v9.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.kinglive.kinglivepro",
+            "certificate_hash": "5fc8c973a7fdf92b63a461c0141746f9c39da473"
+          }
+        },
+        {
+          "client_id": "464451645285-oeh6au6rvuilil8ajas1jep9h9e66eal.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCkNwzEbwD2MNFzywtr8BnLqN0z4OO5r5s"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "464451645285-oeh6au6rvuilil8ajas1jep9h9e66eal.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "464451645285-i0u082nkdpcflk93g2jfr1fcevih0l9n.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.kinglive"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
