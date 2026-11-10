@@ -127,8 +127,6 @@ class ProfileHeader extends StatelessWidget {
               LayoutBuilder(
                 builder: (context, c) {
                   final avatarSize = 84 * s;
-                  final crownSize  = 62 * s;
-                  final showCrown  = c.maxWidth >= 300;
                   return Row(
                     children: [
                       _ProfileAvatar(
@@ -151,11 +149,6 @@ class ProfileHeader extends StatelessWidget {
                           onPhoto:    hasCover,
                         ),
                       ),
-                      // Crown sits in its own slot — never over the text.
-                      if (showCrown) ...[
-                        const SizedBox(width: 4),
-                        IgnorePointer(child: _GlowingCrown(size: crownSize)),
-                      ],
                     ],
                   );
                 },
@@ -288,36 +281,6 @@ class _DefaultHeaderBackground extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-class _GlowingCrown extends StatelessWidget {
-  const _GlowingCrown({required this.size});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width:  size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width:  size,
-            height: size,
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: RadialGradient(
-                colors: [Color(0x55FFB300), Color(0x00FFB300)],
-              ),
-            ),
-          ),
-          CrownIcon(size: size * 0.92, big: true),
-        ],
-      ),
     );
   }
 }

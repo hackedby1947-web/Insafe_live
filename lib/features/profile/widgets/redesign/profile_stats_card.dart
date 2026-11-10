@@ -50,6 +50,21 @@ class ProfileStatsCard extends StatelessWidget {
         StatItem(
           asset:      ProfileAssets.coins,
           fallback:   Icons.monetization_on_rounded,
+          // Coin stack image (1.24 : 1) at the row's 22 dp icon height.
+          icon: Image.asset(
+            'assets/images/coins_flutter.png',
+            height:          22 * ProfileScale.of(context),
+            width:           22 * 1.24 * ProfileScale.of(context),
+            fit:             BoxFit.contain,
+            filterQuality:   FilterQuality.medium,
+            gaplessPlayback: true,
+            cacheWidth:      128,
+            errorBuilder: (_, __, ___) => GlowIcon(
+              Icons.monetization_on_rounded,
+              color: ProfileColors.gold,
+              size:  19 * ProfileScale.of(context),
+            ),
+          ),
           tint:       ProfileColors.gold,
           value:      coins!,
           valueColor: ProfileColors.gold,

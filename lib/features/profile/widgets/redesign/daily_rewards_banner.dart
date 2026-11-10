@@ -59,10 +59,30 @@ class DailyRewardsBanner extends StatelessWidget {
       padding:      EdgeInsets.fromLTRB(6, 6 * s, 8, 6 * s),
       child: Row(
         children: [
-          ProfileAsset(
-            name:     ProfileAssets.treasure,
-            size:     art,
-            fallback: _TreasureFallback(size: art),
+          // Chest: fixed 60 × 48 layout box (same height as the old icon,
+          // so the banner doesn't grow); the image is drawn 56 dp tall,
+          // centered, spilling 4 dp into the banner's own padding.
+          SizedBox(
+            width:  60 * s,
+            height: art,
+            child: OverflowBox(
+              // min must be set too: otherwise it takes the parent's 60 dp
+              // min width (> 56 max) → invalid constraints, nothing drawn.
+              minWidth:  0,
+              minHeight: 0,
+              maxWidth:  56 * s,
+              maxHeight: 56 * s,
+              child: Image.asset(
+                'assets/images/reward_chest.png',
+                width:           56 * s,
+                height:          56 * s,
+                fit:             BoxFit.contain,
+                filterQuality:   FilterQuality.medium,
+                gaplessPlayback: true,
+                cacheWidth:      192,
+                errorBuilder:    (_, __, ___) => _TreasureFallback(size: art),
+              ),
+            ),
           ),
           const SizedBox(width: 6),
           Expanded(child: text),

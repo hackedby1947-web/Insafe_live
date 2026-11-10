@@ -316,7 +316,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: CreatorHubSection(
                         items:     hubItems,
-                        onViewAll: () => context.push('/shop'),
+                        // Same sheet + same items as Quick Actions "More".
+                        onViewAll: () => showProfileMoreSheet(ctx, moreItems),
                       ),
                     ),
                     gap,

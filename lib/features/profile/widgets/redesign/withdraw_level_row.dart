@@ -242,7 +242,17 @@ class _MyLevelCard extends StatelessWidget {
             child: Stack(
               alignment: Alignment.topCenter,
               children: [
-                CrownIcon(size: crown),
+                // Same crown×crown box as the old CrownIcon (nothing moves).
+                Image.asset(
+                  'assets/images/crown_animated.png',
+                  width:           crown,
+                  height:          crown,
+                  fit:             BoxFit.contain,
+                  filterQuality:   FilterQuality.medium,
+                  gaplessPlayback: true,
+                  cacheWidth:      128,
+                  errorBuilder:    (_, __, ___) => CrownIcon(size: crown),
+                ),
                 Positioned(
                   bottom: 0,
                   child: Container(
