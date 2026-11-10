@@ -630,7 +630,8 @@ class _LogoRow extends StatelessWidget {
             onTap: () => context.push('/leaderboard'),
             child: Container(
               decoration: BoxDecoration(shape: BoxShape.circle, boxShadow: _glow(_kGold, blur: 16, opacity: 0.45)),
-              child: CustomPaint(size: const Size(32, 25), painter: _CrownPainter()),
+              child: Image.asset('assets/images/crown_animated.png',
+                  width: 32, height: 25, fit: BoxFit.contain),
             ),
           ),
           BlocBuilder<NotificationBloc, NotificationState>(
@@ -981,7 +982,7 @@ const _cats = [
       neon: Color(0xFFFF2D55), isNew: true),
   _Cat('video',              'Video',  Icons.play_arrow_rounded,     [Color(0xFF3FA9FF), Color(0xFF1652F0)],
       neon: Color(0xFF29E0FF), isNew: true),
-  _Cat('cat:entertainment',  'Talent', Icons.star_rounded,           [Color(0xFFFF4FB0), Color(0xFFE0127A)]),
+  _Cat('_shopping',          'Shopping', Icons.star_rounded,         [Color(0xFFFF4FB0), Color(0xFFE0127A)]),
   _Cat('_more',              'More',   Icons.grid_view_rounded,      [Color(0xFF3B82F6), Color(0xFF1D4ED8)]),
 ];
 
@@ -1064,11 +1065,17 @@ class _CategoryRow extends StatelessWidget {
             return Expanded(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => isGames
-                    ? onGames()                       // Gaming → play games
-                    : isMore
-                        ? _showMore(context)
-                        : onSelect(cat.filter),
+                onTap: () {
+                  if (cat.filter == '_shopping') {
+                    // TODO: open Shopping (e-commerce) screen
+                    return;
+                  }
+                  isGames
+                      ? onGames()                     // Gaming → play games
+                      : isMore
+                          ? _showMore(context)
+                          : onSelect(cat.filter);
+                },
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   AnimatedScale(
                     scale: isActive ? 1.08 : 1.0,
