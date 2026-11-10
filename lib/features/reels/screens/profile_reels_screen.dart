@@ -1,5 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import '../../../core/widgets/diamond_icon.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../bloc/reel_bloc.dart';
@@ -180,8 +181,8 @@ class _ReelThumbnail extends StatelessWidget {
               style: const TextStyle(color: Colors.white70, fontSize: 11)),
           if (isMyProfile) ...[
             const SizedBox(width: 6),
-            const Icon(Icons.diamond, color: Color(0xFF9B59B6), size: 12),
-            const SizedBox(width: 2),
+            const DiamondIcon(size: 12),
+            const SizedBox(width: 4),
             Text(_fmt(reel.diamondEarned),
                 style: const TextStyle(color: Color(0xFF9B59B6), fontSize: 11)),
           ],
@@ -262,7 +263,10 @@ class _StatChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Column(children: [
-    Icon(icon, color: const Color(0xFF9B59B6), size: 24),
+    if (icon == Icons.diamond)
+      const DiamondIcon(size: 24) // same 24 dp height as the icon
+    else
+      Icon(icon, color: const Color(0xFF9B59B6), size: 24),
     const SizedBox(height: 4),
     Text(value, style: const TextStyle(
         color: Colors.white, fontSize: 15, fontWeight: FontWeight.bold)),

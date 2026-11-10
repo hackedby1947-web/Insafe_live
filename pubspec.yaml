@@ -141,6 +141,8 @@ flutter:
     - assets/images/default_room_bg.png
     - assets/images/seat_throne.png
     - assets/images/bkash.png
+    - assets/images/leaderboard_bg.png
+    - assets/images/diamond.png
   fonts:
     - family: KingFont
       fonts:

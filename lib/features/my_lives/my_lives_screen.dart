@@ -1,5 +1,6 @@
 import 'package:dexo_live/core/widgets/banner_ad_widget.dart';
 import 'package:flutter/material.dart';
+import '../../core/widgets/diamond_icon.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/di/injection.dart';
@@ -357,7 +358,8 @@ class _LiveCard extends StatelessWidget {
           ]),
           const SizedBox(height: 4),
           Row(children: [
-            const Text('💎 ', style: TextStyle(fontSize: 11)),
+            const DiamondIcon(size: 11),
+            const SizedBox(width: 5),
             Text(_fmt(diamonds),
                 style: const TextStyle(
                     color: Color(0xFFFFD700),

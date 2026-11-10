@@ -102,11 +102,16 @@ Future<void> configureDependencies() async {
     // agora:    AgoraService(), // fresh instance per room
       ));
 
-  getIt.registerFactoryParam<ProfileBloc, String, void>(
-    (userId, _) => ProfileBloc(
+  // param1 = profile being opened (unused here; the route sends it with
+  // LoadProfileEvent), param2 = the LOGGED-IN user's id.
+  // Bug fix: currentUserId used to be the opened id, so the bloc's
+  // `e.userId == _currentUserId` was always true and every /profile/<id>
+  // loaded the viewer's own profile.
+  getIt.registerFactoryParam<ProfileBloc, String, String>(
+    (_, loggedInUserId) => ProfileBloc(
       authApi:       getIt<AuthApi>(),
       mediaApi:      getIt<MediaApi>(),
-      currentUserId: userId,
+      currentUserId: loggedInUserId,
     ),
   );
 

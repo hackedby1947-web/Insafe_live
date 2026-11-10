@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/diamond_icon.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/di/injection.dart';
 import '../../core/api/api_client.dart';
@@ -490,8 +491,12 @@ class _DiamondsTabState extends State<_DiamondsTab> {
                 border: Border.all(color: const Color(0xFF6C3483)),
               ),
               child: Column(children: [
-                const Text('💎 Diamond Balance',
-                    style: TextStyle(color: Colors.white70, fontSize: 13)),
+                const Row(mainAxisSize: MainAxisSize.min, children: [
+                  DiamondIcon(size: 13),
+                  SizedBox(width: 5),
+                  Text('Diamond Balance',
+                      style: TextStyle(color: Colors.white70, fontSize: 13)),
+                ]),
                 const SizedBox(height: 8),
                 Text(
                   _fmt(balance),
@@ -557,10 +562,14 @@ class _DiamondsTabState extends State<_DiamondsTab> {
                       mainAxisAlignment: MainAxisAlignment.spaceAround,
                       children: [
                         Column(children: const [
-                          Text('100 💎', style: TextStyle(
-                              color: Color(0xFF3498DB),
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16)),
+                          Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text('100', style: TextStyle(
+                                color: Color(0xFF3498DB),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16)),
+                            SizedBox(width: 5),
+                            DiamondIcon(size: 16),
+                          ]),
                           Text('Diamonds', style: TextStyle(
                               color: Colors.white54, fontSize: 10)),
                         ]),
@@ -658,9 +667,13 @@ class _DiamondsTabState extends State<_DiamondsTab> {
                             border: Border.all(
                                 color: const Color(0xFF6C3483), width: 1),
                           ),
-                          child: Text('$amt 💎',
-                              style: const TextStyle(
-                                  color: Colors.white70, fontSize: 12)),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text('$amt',
+                                style: const TextStyle(
+                                    color: Colors.white70, fontSize: 12)),
+                            const SizedBox(width: 4),
+                            const DiamondIcon(size: 12),
+                          ]),
                         ),
                       );
                     }).toList(),

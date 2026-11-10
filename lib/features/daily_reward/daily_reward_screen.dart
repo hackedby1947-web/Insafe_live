@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import '../../core/widgets/diamond_icon.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/di/injection.dart';
@@ -103,10 +104,14 @@ class _DailyRewardScreenState extends State<DailyRewardScreen> {
                 style: TextStyle(color: Colors.white,
                     fontSize: 18, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            Text('+${amount.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',')} 💎',
-                style: const TextStyle(
-                    color: Color(0xFFFFD700),
-                    fontSize: 28, fontWeight: FontWeight.w800)),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('+${amount.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',')}',
+                  style: const TextStyle(
+                      color: Color(0xFFFFD700),
+                      fontSize: 28, fontWeight: FontWeight.w800)),
+              const SizedBox(width: 6),
+              const DiamondIcon(size: 28),
+            ]),
           ],
         ),
         actions: [
@@ -150,7 +155,7 @@ class _DailyRewardScreenState extends State<DailyRewardScreen> {
           Padding(
             padding: const EdgeInsets.only(right: 16),
             child: Row(children: [
-              const Text('💎', style: TextStyle(fontSize: 16)),
+              const DiamondIcon(size: 16),
               const SizedBox(width: 4),
               Text(
                 _diamondBalance.toString().replaceAllMapped(
@@ -376,13 +381,17 @@ class _DayRow extends StatelessWidget {
               ),
 
               // Reward amount
-              Text(
-                '${diamonds.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',')} 💎',
-                style: TextStyle(
-                    color:      labelColor,
-                    fontSize:   13,
-                    fontWeight: FontWeight.w600),
-              ),
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                Text(
+                  diamonds.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ','),
+                  style: TextStyle(
+                      color:      labelColor,
+                      fontSize:   13,
+                      fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(width: 4),
+                const DiamondIcon(size: 13),
+              ]),
 
               const SizedBox(width: 12),
 
