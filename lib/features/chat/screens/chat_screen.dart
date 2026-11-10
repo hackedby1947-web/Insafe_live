@@ -2,16 +2,14 @@ import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:carousel_slider/carousel_slider.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import '../../../core/widgets/framed_avatar.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:flutter_sound/flutter_sound.dart' hide AudioSource;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:timeago/timeago.dart' as timeago;
 
 import '../../chat/api/chat_api.dart';
 import 'package:dexo_live/core/api/gift_api.dart';
@@ -19,6 +17,13 @@ import 'package:dexo_live/core/di/injection.dart';
 import 'package:dexo_live/core/models/gift.dart';
 import '../../../core/services/realtime_service.dart';
 import '../models/dm_models.dart';
+import '../widgets/chat_colors.dart';
+import '../widgets/chat_date_utils.dart';
+import '../widgets/chat_input_bar.dart';
+import '../widgets/conversation_header.dart';
+import '../widgets/date_separator.dart';
+import '../widgets/message_bubble_received.dart';
+import '../widgets/message_bubble_sent.dart';
 
 class ChatScreen extends StatefulWidget {
   final DmUser otherUser;
@@ -30,6 +35,7 @@ class ChatScreen extends StatefulWidget {
 
 class _ChatScreenState extends State<ChatScreen> {
   final _ctrl    = TextEditingController();
+  final _focus   = FocusNode(); // input field (emoji icon focuses it)
   final _scroll  = ScrollController();
   final _picker  = ImagePicker();
   final _api     = ChatApi(client: getIt());
@@ -72,10 +78,19 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  static const _bgAsset = 'assets/images/level_bg.png';
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    precacheImage(const AssetImage(_bgAsset), context);
+  }
+
   @override
   void dispose() {
     _wsSub?.cancel();
     _ctrl.dispose();
+    _focus.dispose();
     _scroll.dispose();
     if (_recorderReady) _recorder.closeRecorder();
     _recordTimer?.cancel();
@@ -320,41 +335,113 @@ class _ChatScreenState extends State<ChatScreen> {
     return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
   }
 
+  /// "+" → the existing attachment actions (photo, voice, gift).
+  void _showAttachSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF1A0B3D),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (sheetCtx) {
+        Widget item(IconData icon, String label, Color color, VoidCallback action) =>
+            ListTile(
+              leading: CircleAvatar(
+                backgroundColor: color.withValues(alpha: 0.2),
+                child: Icon(icon, color: color),
+              ),
+              title: Text(label, style: const TextStyle(color: Colors.white)),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                action();
+              },
+            );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              item(Icons.image_outlined, 'Photo', ChatColors.violetHi, _pickImage),
+              item(Icons.mic_rounded, 'Voice message', ChatColors.pink, _startRecording),
+              item(Icons.card_giftcard_rounded, 'Send gift', ChatColors.gold, _showGiftPicker),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
+  // Calls / menu don't exist in the app yet.
+  // TODO(chat): wire audio call, video call and the ⋮ menu when available.
+  void _comingSoon(String what) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('$what is coming soon'),
+    ));
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0F0A1A),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF1A0A2E),
-        iconTheme: const IconThemeData(color: Colors.white),
-        titleSpacing: 0,
-        title: Row(children: [
-          FramedAvatar(
-            avatarUrl: widget.otherUser.avatarUrl,
-            frameUrl:  widget.otherUser.frameUrl,
-            size:      36,
+    final mq = MediaQuery.of(context);
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
+      child: Stack(
+        children: [
+          // Fixed background (outside the Scaffold, so the keyboard never
+          // resizes / re-crops it). The podium sits behind the input bar.
+          Positioned.fill(
+            child: Image.asset(
+              _bgAsset,
+              fit:             BoxFit.cover,
+              alignment:       Alignment.bottomCenter,
+              gaplessPlayback: true,
+              filterQuality:   FilterQuality.medium,
+              cacheWidth:      (mq.size.width * mq.devicePixelRatio).round().clamp(1, 1080),
+              errorBuilder: (_, __, ___) => const ColoredBox(color: ChatColors.bgTop),
+            ),
           ),
-          const SizedBox(width: 10),
-          Text(widget.otherUser.username,
-              style: const TextStyle(color: Colors.white, fontSize: 15,
-                  fontWeight: FontWeight.bold)),
-          if (widget.otherUser.isVerified) ...[
-            const SizedBox(width: 4),
-            const Icon(Icons.verified, color: Color(0xFF3498DB), size: 14),
-          ],
-        ]),
+          // Light overlay for text readability.
+          const Positioned.fill(child: ColoredBox(color: Color(0x33000000))),
+          Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Column(children: [
+              Expanded(
+                child: Stack(children: [
+                  Positioned.fill(child: _buildMessages()),
+                  Positioned(
+                    left: 0, right: 0, top: 0,
+                    child: ConversationHeader(
+                      user:        widget.otherUser,
+                      onBack:      () => Navigator.maybePop(context),
+                      // The API has no presence / typing data → no status
+                      // line (shown automatically once statusText is set).
+                      statusText:  null,
+                      onAudioCall: () => _comingSoon('Audio call'),
+                      onVideoCall: () => _comingSoon('Video call'),
+                      onMenu:      () => _comingSoon('Chat menu'),
+                    ),
+                  ),
+                ]),
+              ),
+              _buildInputBar(),
+            ]),
+          ),
+        ],
       ),
-      body: Column(children: [
-        Expanded(child: _buildMessages()),
-        _buildInputBar(),
-      ]),
     );
   }
 
   Widget _buildMessages() {
+    final headerH = ConversationHeader.heightOf(context);
+    final state = _buildMessagesInner(headerH);
+    // Loading / error / empty views sit below the header too.
+    return state is ListView
+        ? state
+        : Padding(padding: EdgeInsets.only(top: headerH), child: state);
+  }
+
+  Widget _buildMessagesInner(double headerH) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator(
-          color: Color(0xFF9B59B6)));
+          color: ChatColors.violetHi));
     }
     if (_error != null) {
       return Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -371,12 +458,12 @@ class _ChatScreenState extends State<ChatScreen> {
         const Text('👋', style: TextStyle(fontSize: 48)),
         const SizedBox(height: 12),
         Text('Say hi to ${widget.otherUser.username}!',
-            style: const TextStyle(color: Colors.white54, fontSize: 14)),
+            style: const TextStyle(color: ChatColors.lavender, fontSize: 14)),
       ]));
     }
     return ListView.builder(
       controller: _scroll,
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.fromLTRB(12, headerH + 10, 12, 12),
       itemCount: _messages.length + (_loadingMore ? 1 : 0),
       itemBuilder: (_, i) {
         // Show spinner at top for loading older messages
@@ -386,16 +473,26 @@ class _ChatScreenState extends State<ChatScreen> {
             child: Center(child: SizedBox(
               width: 20, height: 20,
               child: CircularProgressIndicator(
-                  color: Color(0xFF9B59B6), strokeWidth: 2),
+                  color: ChatColors.violetHi, strokeWidth: 2),
             )),
           );
         }
         final msgIndex = _loadingMore ? i - 1 : i;
         final msg = _messages[msgIndex];
-        return _MessageBubble(
+        final bubble = _MessageBubble(
           msg: msg,
           isMine: msg.senderId != widget.otherUser.id,
           other: widget.otherUser,
+        );
+        // Day separator above the oldest loaded message and wherever the
+        // day changes. Computed from the current list (oldest → newest), so
+        // prepending older pages never duplicates or misplaces it.
+        final newDay = msgIndex == 0 ||
+            !isSameDay(_messages[msgIndex - 1].createdAt, msg.createdAt);
+        if (!newDay) return bubble;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [DateSeparator(date: msg.createdAt), bubble],
         );
       },
     );
@@ -404,30 +501,25 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget _buildInputBar() {
     // ── Recording active ──────────────────────────────────────────────────
     if (_isRecording) {
-      return Container(
-        padding: EdgeInsets.only(
-            left: 12, right: 12, top: 8,
-            bottom: MediaQuery.of(context).padding.bottom + 8),
-        decoration: const BoxDecoration(
-          color: Color(0xFF1A0A2E),
-          border: Border(top: BorderSide(color: Colors.white12)),
-        ),
+      return ChatInputShell(
         child: Row(children: [
           // Cancel
           GestureDetector(
             onTap: _cancelRecording,
-            child: const Icon(Icons.delete_outline,
-                color: Color(0xFFE74C3C), size: 28),
+            child: const Padding(
+              padding: EdgeInsets.all(6),
+              child: Icon(Icons.delete_outline, color: Color(0xFFE74C3C), size: 28),
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           // Waveform + timer
           Expanded(
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
-                color: const Color(0xFF2D1B4E),
+                color: const Color(0x4D3A1A78),
                 borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: const Color(0xFF9B59B6)),
+                border: Border.all(color: ChatColors.border),
               ),
               child: Row(children: [
                 const _PulsingDot(),
@@ -441,7 +533,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ]),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           // Stop
           GestureDetector(
             onTap: _stopRecording,
@@ -458,22 +550,17 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // ── Recording ready to send ───────────────────────────────────────────
     if (_recordingReady) {
-      return Container(
-        padding: EdgeInsets.only(
-            left: 12, right: 12, top: 8,
-            bottom: MediaQuery.of(context).padding.bottom + 8),
-        decoration: const BoxDecoration(
-          color: Color(0xFF1A0A2E),
-          border: Border(top: BorderSide(color: Colors.white12)),
-        ),
+      return ChatInputShell(
         child: Row(children: [
           // Discard
           GestureDetector(
             onTap: _cancelRecording,
-            child: const Icon(Icons.delete_outline,
-                color: Colors.white38, size: 26),
+            child: const Padding(
+              padding: EdgeInsets.all(6),
+              child: Icon(Icons.delete_outline, color: Colors.white54, size: 26),
+            ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           // Preview player
           Expanded(
             child: _VoicePreviewPlayer(
@@ -481,21 +568,25 @@ class _ChatScreenState extends State<ChatScreen> {
               duration: _recordSeconds,
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 8),
           // Send
           GestureDetector(
             onTap: _sending ? null : _sendVoice,
             child: Container(
               width: 44, height: 44,
               decoration: BoxDecoration(
-                color: _sending ? Colors.white12 : const Color(0xFF9B59B6),
                 shape: BoxShape.circle,
+                color: _sending ? Colors.white12 : null,
+                gradient: _sending
+                    ? null
+                    : const LinearGradient(
+                        colors: [ChatColors.violet, ChatColors.pink]),
               ),
               child: _sending
                   ? const Padding(padding: EdgeInsets.all(10),
                       child: CircularProgressIndicator(
                           color: Colors.white, strokeWidth: 2))
-                  : const Icon(Icons.send, color: Colors.white, size: 20),
+                  : const Icon(Icons.send_rounded, color: Colors.white, size: 20),
             ),
           ),
         ]),
@@ -503,83 +594,16 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     // ── Normal input ──────────────────────────────────────────────────────
-    return Container(
-      padding: EdgeInsets.only(
-          left: 12, right: 12, top: 8,
-          bottom: MediaQuery.of(context).padding.bottom + 8),
-      decoration: const BoxDecoration(
-        color: Color(0xFF1A0A2E),
-        border: Border(top: BorderSide(color: Colors.white12)),
-      ),
-      child: Row(children: [
-        GestureDetector(
-          onTap: _pickImage,
-          child: const Padding(
-            padding: EdgeInsets.all(8),
-            child: Icon(Icons.image_outlined, color: Colors.white54, size: 24),
-          ),
-        ),
-        const SizedBox(width: 4),
-        GestureDetector(
-          onTap: _showGiftPicker,
-          child: const Padding(
-            padding: EdgeInsets.all(8),
-            child: Icon(Icons.card_giftcard,
-                color: Color(0xFFFFD700), size: 24),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: TextField(
-            controller: _ctrl,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
-            maxLines: 5, minLines: 1,
-            textInputAction: TextInputAction.newline,
-            decoration: InputDecoration(
-              hintText: 'Message...',
-              hintStyle: const TextStyle(color: Colors.white38, fontSize: 14),
-              filled:    true,
-              fillColor: const Color(0xFF2D1B4E),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(24),
-                borderSide: BorderSide.none,
-              ),
-              isDense: true,
-              contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 16, vertical: 10),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        // Mic or Send button
-        GestureDetector(
-          onTap: !_hasText
-              ? _startRecording
-              : (_sending ? null : _sendText),
-          child: Container(
-            width: 40, height: 40,
-            decoration: BoxDecoration(
-              color: _sending ? Colors.white12 : const Color(0xFF9B59B6),
-              shape: BoxShape.circle,
-            ),
-            child: _sending
-                ? const Padding(padding: EdgeInsets.all(10),
-                    child: CircularProgressIndicator(
-                        color: Colors.white, strokeWidth: 2))
-                : Icon(
-                    _hasText ? Icons.send : Icons.mic,
-                    color: Colors.white, size: 20),
-          ),
-        ),
-      ]),
+    return ChatInputBar(
+      controller: _ctrl,
+      focusNode:  _focus,
+      hasText:    _hasText,
+      sending:    _sending,
+      onPlus:     _showAttachSheet,
+      onImage:    _pickImage,
+      onGift:     _showGiftPicker,
+      onSend:     _sendText,
+      onMic:      _startRecording,
     );
   }
 }
@@ -594,40 +618,34 @@ class _MessageBubble extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Today "9:38 PM" · "Yesterday, 9:38 PM" · "9 Nov, 9:38 PM" ·
+    // "9 Nov 2025, 9:38 PM".
+    final time    = formatMessageTime(msg.createdAt);
+    final content = msg.isGift   ? _GiftBubble(msg: msg, isMine: isMine)
+                  : msg.isImage  ? _ImageBubble(msg: msg, isMine: isMine)
+                  : msg.isVoice  ? _VoiceBubble(msg: msg, isMine: isMine)
+                  :                _TextBubble(msg: msg, isMine: isMine);
+    // Images get a thin frame instead of the text padding.
+    final pad = msg.isImage ? const EdgeInsets.fromLTRB(5, 5, 5, 6) : null;
+
     return Padding(
-      padding: EdgeInsets.only(
-          bottom: 8, left: isMine ? 60 : 0, right: isMine ? 0 : 60),
-      child: Row(
-        mainAxisAlignment:
-            isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (!isMine) ...[
-            CircleAvatar(
-              radius: 14, backgroundColor: const Color(0xFF2D1B4E),
-              backgroundImage: other.avatarUrl != null
-                  ? NetworkImage(other.avatarUrl!) : null,
-              child: other.avatarUrl == null
-                  ? Text(other.username.isNotEmpty
-                      ? other.username[0].toUpperCase() : '?',
-                      style: const TextStyle(color: Colors.white, fontSize: 10))
-                  : null,
+      padding: const EdgeInsets.only(bottom: 10),
+      child: isMine
+          ? MessageBubbleSent(
+              time:   time,
+              isRead: msg.isRead,
+              contentPadding: pad,
+              child:  content,
+            )
+          // The app doesn't group messages → avatar on every received one.
+          : MessageBubbleReceived(
+              time:      time,
+              avatarUrl: other.avatarUrl,
+              initial:   other.username.isNotEmpty
+                  ? other.username.characters.first.toUpperCase() : '?',
+              contentPadding: pad,
+              child:     content,
             ),
-            const SizedBox(width: 6),
-          ],
-          // FIX "RIGHT OVERFLOWED BY 17 PIXELS": the bubble had a fixed max
-          // width (72% of the screen) but on the left side it also shares the
-          // row with the avatar (28) + gap (6) + 60 px right padding. On ~360 dp
-          // phones that is wider than the row. Flexible lets the bubble use only
-          // the space that is really left (short messages stay small).
-          Flexible(
-            child: msg.isGift   ? _GiftBubble(msg: msg, isMine: isMine)
-                 : msg.isImage  ? _ImageBubble(msg: msg, isMine: isMine)
-                 : msg.isVoice  ? _VoiceBubble(msg: msg, isMine: isMine)
-                 :                _TextBubble(msg: msg, isMine: isMine),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -672,62 +690,30 @@ class _TextBubble extends StatelessWidget {
     final text  = msg.body ?? '';
     final parts = _parseParts(text);
     final hasLinks = parts.any((p) => p.isLink);
+    final s     = chatScale(context);
+    final style = TextStyle(color: Colors.white, fontSize: 16 * s, height: 1.35);
 
-    return Column(
-      crossAxisAlignment:
-          isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(
-              maxWidth: MediaQuery.of(context).size.width * 0.72),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: isMine ? const Color(0xFF9B59B6) : const Color(0xFF2D1B4E),
-              borderRadius: BorderRadius.only(
-                topLeft:     const Radius.circular(16),
-                topRight:    const Radius.circular(16),
-                bottomLeft:  Radius.circular(isMine ? 16 : 4),
-                bottomRight: Radius.circular(isMine ? 4 : 16),
-              ),
-            ),
-            child: hasLinks
-                ? RichText(
-                    text: TextSpan(
-                      children: parts.map((p) {
-                        if (p.isLink) {
-                          return WidgetSpan(
-                            child: GestureDetector(
-                              onTap: () => _openUrl(p.text),
-                              child: Text(p.text,
-                                  style: const TextStyle(
-                                      color:      Color(0xFF5DADE2),
-                                      fontSize:   14,
-                                      height:     1.4,
-                                      decoration: TextDecoration.underline,
-                                      decorationColor: Color(0xFF5DADE2))),
-                            ),
-                          );
-                        }
-                        return TextSpan(
-                          text: p.text,
-                          style: const TextStyle(
-                              color: Colors.white, fontSize: 14, height: 1.4),
-                        );
-                      }).toList(),
+    return hasLinks
+        ? RichText(
+            text: TextSpan(
+              children: parts.map((p) {
+                if (p.isLink) {
+                  return WidgetSpan(
+                    child: GestureDetector(
+                      onTap: () => _openUrl(p.text),
+                      child: Text(p.text,
+                          style: style.copyWith(
+                              color:      const Color(0xFF7FDBFF),
+                              decoration: TextDecoration.underline,
+                              decorationColor: const Color(0xFF7FDBFF))),
                     ),
-                  )
-                : Text(text,
-                    style: const TextStyle(
-                        color: Colors.white, fontSize: 14, height: 1.4),
-                    softWrap: true),
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(timeago.format(msg.createdAt, locale: 'en_short'),
-            style: const TextStyle(color: Colors.white38, fontSize: 10)),
-      ],
-    );
+                  );
+                }
+                return TextSpan(text: p.text, style: style);
+              }).toList(),
+            ),
+          )
+        : Text(text, style: style, softWrap: true);
   }
 }
 
@@ -762,13 +748,8 @@ class _ImageBubble extends StatelessWidget {
         ? msg.imageUrls
         : [msg.body ?? ''];
 
-    return Column(
-      crossAxisAlignment: isMine
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
+    return ClipRRect(
+          borderRadius: BorderRadius.circular(17),
           child: urls.length == 1
               ? GestureDetector(
                   onTap: () => _openFullScreen(context, 0),
@@ -780,7 +761,7 @@ class _ImageBubble extends StatelessWidget {
                       color: const Color(0xFF2D1B4E),
                       child: const Center(
                         child: CircularProgressIndicator(
-                            color: Color(0xFF9B59B6)))),
+                            color: ChatColors.violetHi))),
                     errorWidget: (_, __, ___) => Container(
                       width: 200, height: 200,
                       color: const Color(0xFF2D1B4E),
@@ -819,11 +800,6 @@ class _ImageBubble extends StatelessWidget {
                     ),
                   ),
                 ),
-        ),
-        const SizedBox(height: 2),
-        Text(timeago.format(msg.createdAt, locale: 'en_short'),
-            style: const TextStyle(color: Colors.white38, fontSize: 10)),
-      ],
     );
   }
 }
@@ -990,24 +966,8 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
         ? _position.inMilliseconds / _duration.inMilliseconds
         : 0.0;
 
-    return Column(
-      crossAxisAlignment: widget.isMine
-          ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 220,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          decoration: BoxDecoration(
-            color: widget.isMine
-                ? const Color(0xFF9B59B6)
-                : const Color(0xFF2D1B4E),
-            borderRadius: BorderRadius.only(
-              topLeft:     const Radius.circular(16),
-              topRight:    const Radius.circular(16),
-              bottomLeft:  Radius.circular(widget.isMine ? 16 : 4),
-              bottomRight: Radius.circular(widget.isMine ? 4 : 16),
-            ),
-          ),
+    return SizedBox(
+          width: 190,
           child: Row(children: [
             // Play/Pause button
             GestureDetector(
@@ -1058,11 +1018,6 @@ class _VoiceBubbleState extends State<_VoiceBubble> {
             const SizedBox(width: 6),
             const Icon(Icons.mic, color: Colors.white54, size: 14),
           ]),
-        ),
-        const SizedBox(height: 2),
-        Text(timeago.format(widget.msg.createdAt, locale: 'en_short'),
-            style: const TextStyle(color: Colors.white38, fontSize: 10)),
-      ],
     );
   }
 }
@@ -1075,20 +1030,7 @@ class _GiftBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gift = msg.gift;
-    return Column(
-      crossAxisAlignment: isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(colors: [
-              const Color(0xFFFFD700).withOpacity(0.2),
-              const Color(0xFF2D1B4E),
-            ]),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFFFD700).withOpacity(0.4)),
-          ),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
+    return Row(mainAxisSize: MainAxisSize.min, children: [
             if (gift != null && gift.thumbnailUrl.isNotEmpty)
               CachedNetworkImage(imageUrl: gift.thumbnailUrl,
                   width: 48, height: 48, fit: BoxFit.contain,
@@ -1102,16 +1044,10 @@ class _GiftBubble extends StatelessWidget {
               if (msg.giftQuantity > 1)
                 Text('x${msg.giftQuantity}', style: const TextStyle(
                     color: Color(0xFFFFD700), fontSize: 12)),
-              Text('${msg.diamondValue} diamonds', style: const TextStyle(
-                  color: Color(0xFF9B59B6), fontSize: 11)),
+              Text('${msg.diamondValue} diamonds', style: TextStyle(
+                  color: isMine ? Colors.white70 : ChatColors.lavender, fontSize: 11)),
             ]),
-          ]),
-        ),
-        const SizedBox(height: 2),
-        Text(timeago.format(msg.createdAt, locale: 'en_short'),
-            style: const TextStyle(color: Colors.white38, fontSize: 10)),
-      ],
-    );
+          ]);
   }
 }
 
