@@ -1,10 +1,13 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/leaderboard_api.dart';
 import '../../core/di/injection.dart';
+import '../../core/models/app_user.dart';
+import '../auth/bloc/auth_bloc.dart';
 import 'widgets/lb_background.dart';
 import 'widgets/lb_filters.dart';
 import 'widgets/lb_header.dart';
@@ -62,15 +65,24 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   int _periodIndex = 1;
 
   List<Map<String, dynamic>> _data = [];
+  /// Which tab/chip [_data] belongs to. While a new tab loads, the old data
+  /// stays on screen (dimmed) and must be mapped with ITS type, not the
+  /// newly selected one.
+  int _loadedType   = 0;
+  int _loadedPeriod = 1;
   bool _loading = true;
   String? _error;
   /// How many rows after the podium are visible right now.
   int _visibleRows = _firstRows;
 
+  /// Incremented for every new request; an older response is ignored, so
+  /// it can never overwrite the newly selected tab's data.
+  int _reqId = 0;
+  /// Groups fast taps on different tabs/chips into one request.
+  Timer? _debounce;
+
   Timer? _clock;
   Duration _timeLeft = Duration.zero;
-
-  bool get _isAgency => _typeIndex == 1;
 
   @override
   void initState() {
@@ -82,47 +94,71 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   @override
   void dispose() {
     _clock?.cancel();
+    _debounce?.cancel();
     super.dispose();
   }
 
   Future<void> _load() async {
+    final id     = ++_reqId;
+    final type   = _typeIndex;
+    final period = _periodIndex;
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final data = await _api.getLeaderboard(
-        type: _types[_typeIndex],
-        period: _periods[_periodIndex],
+        type: _types[type],
+        period: _periods[period],
       );
-      if (mounted) setState(() {
-        _data = data;
-        _loading = false;
+      if (!mounted || id != _reqId) return; // stale response
+      setState(() {
+        // Another tab/chip → back to the first batch (same tab refresh
+        // keeps the rows the user already revealed).
+        if (type != _loadedType || period != _loadedPeriod) {
+          _visibleRows = _firstRows;
+        }
+        _data         = data;
+        _loadedType   = type;
+        _loadedPeriod = period;
+        _loading      = false;
       });
     } catch (e) {
-      if (mounted) setState(() {
+      if (!mounted || id != _reqId) return; // stale response
+      setState(() {
         _error = e.toString();
         _loading = false;
       });
     }
   }
 
+  /// Tab/chip change: the selection (and the dim + progress line) updates
+  /// at once; the request goes out after a short pause so fast taps send
+  /// only one. Any request already in flight becomes stale right away.
+  void _scheduleLoad() {
+    _reqId++;
+    _debounce?.cancel();
+    _debounce = Timer(const Duration(milliseconds: 220), () {
+      if (mounted) _load();
+    });
+  }
+
   void _onTypeChanged(int i) {
-    if (i == _typeIndex) return;
+    if (i == _typeIndex) return; // already selected → no reload
     setState(() {
       _typeIndex = i;
-      _visibleRows = _firstRows; // back to the first batch
+      _loading   = true;
     });
-    _load();
+    _scheduleLoad();
   }
 
   void _onPeriodChanged(int i) {
-    if (i == _periodIndex) return;
+    if (i == _periodIndex) return; // already selected → no reload
     setState(() {
       _periodIndex = i;
-      _visibleRows = _firstRows; // back to the first batch
+      _loading     = true;
     });
-    _load();
+    _scheduleLoad();
     _tickClock();
   }
 
@@ -223,9 +259,12 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
   Widget build(BuildContext context) {
     final mq      = MediaQuery.of(context);
     final s       = LbScale.forWidth(mq.size.width);
-    final entries = _data.map((e) => LeaderboardEntry.from(e, _isAgency)).toList();
-    final myIndex = entries.indexWhere((e) => e.isMe);
-    final hasData = !_loading && _error == null && entries.isNotEmpty;
+    final entries = _data.map((e) => LeaderboardEntry.from(e, _loadedType == 1)).toList();
+    // Old data stays visible (dimmed) while the next tab loads; the
+    // skeleton is only for the very first load.
+    final hasData  = _error == null && entries.isNotEmpty;
+    final dataKey  = ValueKey('$_loadedType-$_loadedPeriod');
+    final dimmed   = _loading && hasData;
 
     return LbScale(
       scale: s,
@@ -238,9 +277,15 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
               screenHeight: box.maxHeight,
               topInset:     mq.padding.top,
               bottomInset:  mq.padding.bottom,
-              listRows:     hasData ? (entries.length - 3).clamp(0, _firstRows) : 0,
-              canExpand:    hasData && entries.length - 3 > _visibleRows,
-              hasMyBar:     myIndex != -1,
+              // Section gaps are computed for the fully loaded design and
+              // never from the current data/loading state, so the header,
+              // tabs, chips, timer bar, podium (and the background stage)
+              // stay at the same y on every tab/chip switch.
+              // The pinned My Rank row is part of the layout in EVERY
+              // state (same height), so the list area never changes.
+              listRows:     _firstRows,
+              canExpand:    true,
+              hasMyBar:     true,
             );
             final hPad = EdgeInsets.symmetric(horizontal: 10 * s);
             final gap  = SizedBox(height: l.gap);
@@ -289,29 +334,86 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                       ),
                       gap,
                       if (hasData) ...[
-                        Padding(
-                          padding: hPad,
-                          // Fade between categories / periods.
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 300),
-                            child: KeyedSubtree(
-                              key: ValueKey('$_typeIndex-$_periodIndex'),
-                              child: PodiumSection(
-                                top3: entries.take(3).toList(),
-                                // open() itself ignores entries without an id.
-                                onTap: (e) {
-                                  if (_canOpen(e)) _open(e);
-                                },
+                        // Fixed height (PodiumSection.heightFor) for any
+                        // number of users. Dimmed + thin progress line
+                        // while the next tab loads; fade-only swap.
+                        Stack(
+                          children: [
+                            Padding(
+                              padding: hPad,
+                              child: _dim(
+                                dimmed,
+                                AnimatedSwitcher(
+                                  duration: _swapDuration,
+                                  child: KeyedSubtree(
+                                    key: dataKey,
+                                    child: PodiumSection(
+                                      top3: entries.take(3).toList(),
+                                      // open() itself ignores entries without an id.
+                                      onTap: (e) {
+                                        if (_canOpen(e)) _open(e);
+                                      },
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            if (dimmed)
+                              Positioned(
+                                top: 0, left: 24 * s, right: 24 * s, height: 2,
+                                child: const LinearProgressIndicator(
+                                  minHeight: 2,
+                                  backgroundColor: Colors.transparent,
+                                  color: Color(0xFFB98BFF),
+                                ),
+                              ),
+                          ],
                         ),
                         gap,
                         // Only this area scrolls (View More / short screens).
+                        // Each tab's list is a new keyed ListView, so it
+                        // starts at offset 0 without any scroll animation.
+                        // Takes the remaining height (from the screen size,
+                        // not the data); rows end above the My Rank row.
                         Expanded(
                           child: Padding(
                             padding: hPad,
-                            child: _rankList(entries, l),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: _dim(
+                                    dimmed,
+                                    AnimatedSwitcher(
+                                      duration: _swapDuration,
+                                      layoutBuilder: _fillLayout,
+                                      child: KeyedSubtree(
+                                        key: dataKey,
+                                        child: _rankList(entries, l),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                // Soft fade at the bottom edge -> shows the
+                                // list continues.
+                                Positioned(
+                                  left:   0,
+                                  right:  0,
+                                  bottom: 0,
+                                  height: _fadeHeight * s,
+                                  child: const IgnorePointer(
+                                    child: DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin:  Alignment.topCenter,
+                                          end:    Alignment.bottomCenter,
+                                          colors: [Color(0x000B0620), Color(0xE60B0620)],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ] else
@@ -322,17 +424,12 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
                           ),
                         ),
                       gap,
-                      if (myIndex != -1) ...[
-                        Padding(
-                          padding: hPad,
-                          child: MyRankBar(
-                            rank: myIndex + 1,
-                            entry: entries[myIndex],
-                            onGoLive: _goLive,
-                          ),
-                        ),
-                        gap,
-                      ],
+                      // Pinned My Rank row: every tab and state, same height.
+                      Padding(
+                        padding: hPad,
+                        child: _myRankRow(entries, l, dimmed, dataKey),
+                      ),
+                      gap,
                       Padding(
                         padding: hPad,
                         child: TopCreatorBanner(onGoLive: _goLive),
@@ -348,6 +445,100 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
       ),
     );
   }
+
+  /// Pinned "My Rank" row: the same [RankListTile] as ranks 4+, with the
+  /// isMe highlight. Always present with the row height:
+  ///  * my auth user unknown, or the first load still running -> skeleton;
+  ///  * I'm in the loaded list (is_me flag, else my user id) -> that entry;
+  ///  * not in the list -> rank "--", my avatar/frame/name/level, amount 0.
+  /// The API (`GET /leaderboard`) returns only the ranked list (no
+  /// my_rank / my_score), so ranks beyond it can't be shown.
+  /// BlocSelector: rebuilds only for auth-user changes (plus the screen's
+  /// own rebuilds); swaps with the same fade as the list.
+  Widget _myRankRow(List<LeaderboardEntry> entries, _FullHeightLayout l,
+      bool dimmed, Key dataKey) {
+    final h = l.rowHeight;
+    return SizedBox(
+      height: h,
+      child: BlocSelector<AuthBloc, AuthState, AppUser?>(
+        selector: (st) => st is AuthAuthenticated ? st.user : null,
+        builder: (context, me) {
+          final Widget row;
+          final firstLoad = _loading && entries.isEmpty && _error == null;
+          if (me == null || firstLoad) {
+            row = MyRankRowSkeleton(height: h);
+          } else {
+            final myId     = me.id.toString();
+            final isAgency = _loadedType == 1;
+            var idx = entries.indexWhere((e) => e.isMe);
+            if (idx == -1 && !isAgency) {
+              idx = entries.indexWhere((e) => e.userId == myId);
+            }
+            final mine = idx != -1
+                ? entries[idx]
+                : LeaderboardEntry(
+                    userId:     myId,
+                    name:       (me.displayName?.trim().isNotEmpty ?? false)
+                        ? me.displayName!
+                        : me.username,
+                    avatarUrl:  me.avatarUrl,
+                    frameUrl:   me.frameUrl,
+                    score:      0,
+                    sub:        'Lv. ${me.level}',
+                    isMe:       true,
+                    isVerified: me.isVerified,
+                    raw:        const {},
+                  );
+            row = RankListTile(
+              rank:     idx + 1,
+              rankText: idx == -1 ? '--' : null,
+              entry:    mine,
+              height:   h,
+              gap:      0,
+              isMe:     true,
+              // Own profile; ignored while a tab is loading.
+              onTap: () {
+                if (_loading) return;
+                context.push('/profile/$myId');
+              },
+            );
+          }
+          final stateTag = me == null || firstLoad ? 'skeleton' : 'row';
+          return _dim(
+            dimmed,
+            AnimatedSwitcher(
+              duration: _swapDuration,
+              layoutBuilder: _fillLayout,
+              child: KeyedSubtree(
+                key: ValueKey('me-$stateTag-$dataKey'),
+                child: row,
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Bottom-edge fade of the rank list (× scale).
+  static const double _fadeHeight = 16;
+
+  /// Fade-only swap between tabs (no size / slide animation).
+  static const _swapDuration = Duration(milliseconds: 180);
+
+  /// AnimatedSwitcher layout for the list area: both the outgoing and the
+  /// incoming list fill the same fixed area during the fade.
+  static Widget _fillLayout(Widget? current, List<Widget> previous) => Stack(
+        fit: StackFit.expand,
+        children: [...previous, if (current != null) current],
+      );
+
+  /// Old data slightly dimmed while the newly selected tab loads.
+  static Widget _dim(bool dimmed, Widget child) => AnimatedOpacity(
+        opacity:  dimmed ? 0.55 : 1.0,
+        duration: const Duration(milliseconds: 150),
+        child:    child,
+      );
 
   // A custom onEntryTap (if a caller passes one) still wins. Otherwise
   // open the user's profile exactly like the rest of the app does
@@ -373,16 +564,14 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
     final canExpand = rest.length > _visibleRows;
     final s         = LbScale.of(context);
 
-    final fade = 16 * s;
-
-    final list = RefreshIndicator(
+    return RefreshIndicator(
       onRefresh: _load,
       color: const Color(0xFFB98BFF),
       backgroundColor: const Color(0xFF1A1030),
       child: ListView.builder(
         // Bottom padding = fade height, so the last row / View More can
         // scroll fully clear of the fade.
-        padding: EdgeInsets.only(bottom: fade),
+        padding: EdgeInsets.only(bottom: _fadeHeight * s),
         physics: const BouncingScrollPhysics(
             parent: AlwaysScrollableScrollPhysics()),
         itemCount: visible.length + (canExpand ? 1 : 0),
@@ -405,30 +594,6 @@ class _LeaderboardScreenState extends State<LeaderboardScreen> {
           );
         },
       ),
-    );
-
-    return Stack(
-      children: [
-        Positioned.fill(child: list),
-        // Soft fade at the bottom edge → shows the list continues.
-        Positioned(
-          left:   0,
-          right:  0,
-          bottom: 0,
-          height: fade,
-          child: const IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin:  Alignment.topCenter,
-                  end:    Alignment.bottomCenter,
-                  colors: [Color(0x000B0620), Color(0xE60B0620)],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
     );
   }
 
@@ -508,7 +673,7 @@ class _FullHeightLayout {
     final timer  = 38 * s;
     final podium = PodiumSection.heightFor(s);
     final banner = 60 * s;
-    final myBar  = hasMyBar ? 52 * s : 0.0;
+    final myBar  = hasMyBar ? kLbRowHeight * s : 0.0; // pinned My Rank row
 
     final baseGap   = 4 * s;
     final rowHeight = kLbRowHeight * s;
@@ -540,3 +705,4 @@ class _FullHeightLayout {
     );
   }
 }
+

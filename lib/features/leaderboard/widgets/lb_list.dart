@@ -11,6 +11,9 @@ import 'lb_theme.dart';
 /// scrolls in its own area for the rest.
 const double kLbRowHeight = 42;
 const double kLbRowGap    = 4;
+/// My Rank bar height (× scale). The screen reserves exactly this when the
+/// user is not ranked, so the layout is the same on every tab.
+const double kMyRankBarHeight = 52;
 
 /// One ranked row (4+). Fixed-width columns keep the avatar, name start,
 /// level pills and diamond values aligned across all rows.
@@ -22,9 +25,16 @@ class RankListTile extends StatelessWidget {
     required this.height,
     this.gap = kLbRowGap,
     this.onTap,
+    this.isMe = false,
+    this.rankText,
   });
 
   final int               rank;
+  /// Shown instead of [rank] when set (e.g. "--" = not ranked).
+  final String?           rankText;
+  /// Pinned "My Rank" style: gold/purple border + glow, slightly brighter
+  /// glass and a small "You" tag. Sizes and columns are identical.
+  final bool              isMe;
   final LeaderboardEntry  entry;
   /// Row height (already scaled) — identical for every row.
   final double            height;
@@ -49,11 +59,19 @@ class RankListTile extends StatelessWidget {
           height: height,
           child: GlassBox(
             radius:    14,
-            glowAlpha: 0.10,
+            glowAlpha: isMe ? 0.38 : 0.10,
+            glow:      isMe ? LbColors.goldDeep : LbColors.purple,
+            borderWidth: isMe ? 1.4 : 1.1,
+            borderColors: isMe
+                ? const [LbColors.goldLight, LbColors.purple, LbColors.goldDeep]
+                : const [Color(0xFF6D4BC4), Color(0xFF3B2470)],
+            fill: isMe
+                ? const [Color(0xC0341A6B), Color(0xC4200F4A)]
+                : const [Color(0xA6241347), Color(0xAD140A2E)],
             padding:   EdgeInsets.symmetric(horizontal: 5 * s),
             child: Row(
               children: [
-                _RankBadge(rank: rank, size: badge),
+                _RankBadge(rank: rank, text: rankText, size: badge),
                 SizedBox(width: 7 * s),
                 // Fixed slot, same x in every row; a frame never resizes it.
                 LbSlotAvatar(
@@ -85,6 +103,10 @@ class RankListTile extends StatelessWidget {
                         SizedBox(width: 3 * s),
                         Icon(Icons.verified_rounded,
                             color: LbColors.verified, size: 15 * s),
+                      ],
+                      if (isMe) ...[
+                        SizedBox(width: 4 * s),
+                        const _YouTag(),
                       ],
                     ],
                   ),
@@ -169,11 +191,88 @@ class LbSlotAvatar extends StatelessWidget {
   }
 }
 
-class _RankBadge extends StatelessWidget {
-  const _RankBadge({required this.rank, required this.size});
+/// Small gold "You" pill next to the name on the pinned My Rank row.
+class _YouTag extends StatelessWidget {
+  const _YouTag();
 
-  final int    rank;
-  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final s = LbScale.of(context);
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: 5 * s, vertical: 1 * s),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8 * s),
+        gradient: LbColors.goldGradient,
+      ),
+      child: Text(
+        'You',
+        style: TextStyle(
+          color:      const Color(0xFF2A1458),
+          fontSize:   10 * s,
+          fontWeight: FontWeight.w900,
+          height:     1.2,
+        ),
+      ),
+    );
+  }
+}
+
+/// Same-height placeholder for the pinned My Rank row while my data is
+/// not available yet (the bar never disappears or changes height).
+class MyRankRowSkeleton extends StatelessWidget {
+  const MyRankRowSkeleton({super.key, required this.height});
+
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = LbScale.of(context);
+    Widget block(double w, double h, {bool circle = false}) => Container(
+          width: w, height: h,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            shape: circle ? BoxShape.circle : BoxShape.rectangle,
+            borderRadius: circle ? null : BorderRadius.circular(6 * s),
+          ),
+        );
+    return SizedBox(
+      height: height,
+      child: GlassBox(
+        radius:       14,
+        glowAlpha:    0.38,
+        glow:         LbColors.goldDeep,
+        borderWidth:  1.4,
+        borderColors: const [LbColors.goldLight, LbColors.purple, LbColors.goldDeep],
+        fill:         const [Color(0xC0341A6B), Color(0xC4200F4A)],
+        padding:      EdgeInsets.symmetric(horizontal: 8 * s),
+        child: Shimmer.fromColors(
+          baseColor:      const Color(0xFF3B2470),
+          highlightColor: const Color(0xFF5B3A9E),
+          child: Row(
+            children: [
+              block(30 * s, 30 * s),
+              SizedBox(width: 9 * s),
+              block(32 * s, 32 * s, circle: true),
+              SizedBox(width: 9 * s),
+              Expanded(child: Align(
+                alignment: Alignment.centerLeft,
+                child: block(90 * s, 12 * s),
+              )),
+              block(70 * s, 14 * s),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RankBadge extends StatelessWidget {
+  const _RankBadge({required this.rank, required this.size, this.text});
+
+  final int     rank;
+  final String? text;
+  final double  size;
 
   @override
   Widget build(BuildContext context) {
@@ -194,7 +293,7 @@ class _RankBadge extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 2),
           child: Text(
-            '$rank',
+            text ?? '$rank',
             style: TextStyle(
               color:      Colors.white,
               fontSize:   size * 0.56,
@@ -410,7 +509,7 @@ class MyRankBar extends StatelessWidget {
     final s     = LbScale.of(context);
     final inTop = rank <= _topThreshold;
     return SizedBox(
-      height: 52 * s,
+      height: kMyRankBarHeight * s,
       child: GlassBox(
         radius:       16,
         borderColors: const [LbColors.goldLight, LbColors.purple],

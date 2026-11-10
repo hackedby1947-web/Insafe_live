@@ -20,7 +20,9 @@ class PodiumSection extends StatelessWidget {
 
   /// Height of the section at scale [s] (used by the screen's layout and
   /// to put the background stage under the pedestals).
-  static double heightFor(double s) => 216 * s;
+  /// 216 → 236: +20 dp so rank 1's crown image (60 dp wide) fits above the
+  /// frame without reaching the timer bar.
+  static double heightFor(double s) => 236 * s;
 
   /// Up to 3 entries, in rank order.
   final List<LeaderboardEntry> top3;
@@ -129,8 +131,12 @@ class PodiumItem extends StatelessWidget {
     // Sizes at 360 dp (× s).
     final frameBox = (first ? 122 : 90) * s;          // wreath / frame box
     final avatar   = (first ? 78 : 58) * s;           // photo diameter
-    final crownW   = (first ? 46 : 36) * s;
-    final crownH   = crownW * 0.8;
+    // Rank 1 crown image: 60 dp wide (≈49 % of the 122 dp frame box),
+    // height from the image ratio; its bottom 25 % rests on the frame top
+    // (≈13 dp, the face starts ≈22 dp below the frame top → stays clear).
+    final crownW   = (first ? _CrownImage.width : 36) * s;
+    final crownH   = first ? crownW / _CrownImage.aspect : crownW * 0.8;
+    final crownUp  = first ? crownH * (1 - _CrownImage.overlap) : crownH * 0.55;
     final pedW     = width * (first ? 0.84 : 0.92);
     final ellipse  = pedW * 0.18;                     // top face height
     final face     = (first ? 72 : 50) * s;           // front face height
@@ -139,7 +145,7 @@ class PodiumItem extends StatelessWidget {
     // (especially big profile frames on #2/#3) never cover the numeral.
     final overlap  = (first ? 8 : 6) * s;
     final frameBottom = pedH - overlap;
-    final totalH   = frameBottom + frameBox + crownH * 0.55;
+    final totalH   = frameBottom + frameBox + crownUp;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -181,13 +187,15 @@ class PodiumItem extends StatelessWidget {
                   ),
                 ),
               ),
-              // Crown above, for all three.
-              Positioned(
-                bottom: frameBottom + frameBox - crownH * 0.45,
-                child: first
-                    ? _PulsingCrown(style: style, width: crownW)
-                    : _Crown(style: style, width: crownW),
-              ),
+              // Crown: rank 1 only, and only when there is a rank-1 user.
+              // Drawn last → in front of any profile frame. Ranks 2/3 have
+              // no crown; their avatars keep the same position (everything
+              // is positioned from the bottom).
+              if (first && e != null)
+                Positioned(
+                  bottom: frameBottom + frameBox - crownH * _CrownImage.overlap,
+                  child: _PulsingCrown(style: style, width: crownW),
+                ),
             ],
           ),
         ),
@@ -243,9 +251,10 @@ class _PulsingCrownState extends State<_PulsingCrown>
   @override
   Widget build(BuildContext context) {
     final w = widget.width;
+    final h = w / _CrownImage.aspect;
     return SizedBox(
       width:  w,
-      height: w * 0.8,
+      height: h,
       child: Stack(
         clipBehavior: Clip.none,
         alignment:    Alignment.center,
@@ -263,11 +272,34 @@ class _PulsingCrownState extends State<_PulsingCrown>
               ),
             ),
           ),
-          _Crown(style: widget.style, width: w),
+          Image.asset(
+            _CrownImage.asset,
+            width:           w,
+            height:          h,
+            fit:             BoxFit.contain,
+            filterQuality:   FilterQuality.medium,
+            gaplessPlayback: true,
+            cacheWidth:      256,
+            // Image missing / failed → the previous crown.
+            errorBuilder: (_, __, ___) =>
+                _Crown(style: widget.style, width: w),
+          ),
         ],
       ),
     );
   }
+}
+
+/// Rank-1 crown image (assets/images/crown_animated.png, 320 × 281).
+class _CrownImage {
+  _CrownImage._();
+
+  static const asset   = 'assets/images/crown_animated.png';
+  static const aspect  = 320 / 281;
+  /// Width at 360 dp (× scale).
+  static const width   = 60.0;
+  /// Part of the crown height that rests on (overlaps) the frame top.
+  static const overlap = 0.25;
 }
 
 /// Photo inside either the user's own profile frame (frame only — no

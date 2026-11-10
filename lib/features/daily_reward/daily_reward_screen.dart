@@ -1,6 +1,10 @@
+import 'dart:math' as math;
+
+import 'package:dexo_live/core/widgets/banner_ad_widget.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import '../../core/widgets/diamond_icon.dart';
+import 'widgets/dr_widgets.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart';
 import '../../core/di/injection.dart';
@@ -136,97 +140,134 @@ class _DailyRewardScreenState extends State<DailyRewardScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFF0A0415),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios, color: Colors.white, size: 20),
-          onPressed: () => context.pop(),
+    final s = DrScale.forWidth(MediaQuery.sizeOf(context).width);
+    return DrScale(
+      scale: s,
+      child: Scaffold(
+        backgroundColor: DrColors.bgBottom,
+        body: Stack(
+          children: [
+            const Positioned.fill(child: DailyRewardBackground()),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, box) => _body(context, box, s),
+              ),
+
+            ),
+          ],
         ),
-        title: const Text('Daily Reward',
-            style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 18)),
-        centerTitle: true,
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 16),
-            child: Row(children: [
-              const DiamondIcon(size: 16),
-              const SizedBox(width: 4),
-              Text(
-                _diamondBalance.toString().replaceAllMapped(
-                    RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ','),
-                style: const TextStyle(
-                    color: Color(0xFFFFD700),
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14),
-              ),
-            ]),
-          ),
-        ],
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFFFFD700)))
-          : RefreshIndicator(
-        onRefresh: _load,
-        color: const Color(0xFFFFD700),
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('This Week',
-                  style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4)),
-              const SizedBox(height: 14),
-
-              ..._buildDayList(),
-
-              const SizedBox(height: 24),
-
-              // Info note
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.04),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white10),
-                ),
-                child: const Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('💡', style: TextStyle(fontSize: 15)),
-                    SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Go live on video for 40+ continuous minutes in one session to qualify. '
-                            'Tap Collect to claim your daily 💎 diamonds. '
-                            'Uncollected rewards expire at the end of the week.',
-                        style: TextStyle(
-                            color: Colors.white54,
-                            fontSize: 12,
-                            height: 1.5),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+        bottomNavigationBar: const SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 60, // banner 50px + ektu gap
+            child: Center(child: BannerAdWidget()),
           ),
         ),
       ),
     );
   }
 
-  List<Widget> _buildDayList() {
+  /// Header (fixed) · middle (This Week, Today, 6 rows, tip). The banner
+  /// ad is the Scaffold's bottomNavigationBar, so this body already ends
+  /// right above it — no space is reserved here. The 6 rows are the only
+  /// flexible part: they
+  /// share the remaining height (64 dp max × scale; above that the extra
+  /// goes evenly into the section gaps, so tall screens fill without an
+  /// empty gap). With the 60 dp banner on 360×800 they are ≈42–44 dp.
+  /// Only when even 42 dp rows don't fit (short screens) does the middle
+  /// scroll; the header and the ad slot always stay fixed.
+  Widget _body(BuildContext context, BoxConstraints box, double s) {
+    final hPad    = 12 * s;
+    // Title: right of the gift box (never left of 38 % of the width) and
+    // just below the crown of the background image (cover, top-center).
+    final screen  = MediaQuery.sizeOf(context);
+    final topIn   = MediaQuery.paddingOf(context).top;
+    final img     = DailyRewardBackground.coverSize(screen);
+    final imgLeft = (screen.width - img.width) / 2;
+    final titleLeft = math.max(screen.width * 0.38,
+        imgLeft + img.width * DailyRewardBackground.giftRight);
+    final titleTop  = math.max(44 * s,
+        img.height * DailyRewardBackground.crownBottom - topIn - 2 * s);
+    final headerH = titleTop + DrHeader.titleBlock * s;
+
+    // Small breathing space between the tip card and the banner ad.
+    final bottomGap = 4 * s;
+    final weekH   = 68 * s;
+    final todayH  = 80 * s;
+    final rise    = DrTodayCard.badgeRise(s);
+    final rowGap  = 6 * s;
+    final baseGap = 8 * s;
+    final tipH    = DrTipCard.heightFor(context, box.maxWidth - 2 * hPad, s);
+
+    final middleH = box.maxHeight - headerH - bottomGap;
+    // Gaps: week|today, today|rows, rows|tip.
+    final fixed   = weekH + rise + todayH + tipH + 3 * baseGap + 5 * rowGap;
+    var rowH = (middleH - fixed) / 6;
+    var gap  = baseGap;
+    final maxRow = 64 * s;
+    if (rowH > maxRow) {
+      gap  = baseGap + ((rowH - maxRow) * 6 / 3).clamp(0.0, 12 * s);
+      rowH = maxRow;
+    }
+    rowH = math.max(rowH, 42 * s);
+
+    final showSkeleton = _loading && _week.isEmpty;
+
+    return Column(
+      children: [
+        DrHeader(
+          height:    headerH,
+          balance:   _diamondBalance,
+          onBack:    () => context.pop(),
+          titleLeft: titleLeft,
+          titleTop:  titleTop,
+        ),
+        Expanded(
+          child: RefreshIndicator(
+            onRefresh: _load,
+            color: const Color(0xFFFFD700),
+            child: SingleChildScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.symmetric(horizontal: hPad),
+              // Fade in when the data arrives (skeleton has the same heights).
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 300),
+                child: showSkeleton
+                    ? _skeleton(weekH, todayH, rise, rowH, gap, rowGap, tipH)
+                    : _content(weekH, todayH, rowH, gap, rowGap, tipH),
+              ),
+            ),
+          ),
+        ),
+        SizedBox(height: bottomGap),
+      ],
+    );
+  }
+
+  Widget _skeleton(double weekH, double todayH, double rise, double rowH,
+      double gap, double rowGap, double tipH) {
+    return Column(
+      key: const ValueKey('skeleton'),
+      children: [
+        DrSkeletonCard(height: weekH, radius: 20),
+        SizedBox(height: gap + rise),
+        DrSkeletonCard(height: todayH, radius: 20),
+        SizedBox(height: gap),
+        for (var i = 0; i < 6; i++) ...[
+          if (i > 0) SizedBox(height: rowGap),
+          DrSkeletonCard(height: rowH),
+        ],
+        SizedBox(height: gap),
+        DrSkeletonCard(height: tipH, radius: 20),
+      ],
+    );
+  }
+
+  static const _shortNames = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  Widget _content(double weekH, double todayH, double rowH, double gap,
+      double rowGap, double tipH) {
+    // Same day data and fallbacks as before.
     final days = List<Map<String, dynamic>>.from(_week);
     while (days.length < 7) {
       days.add({
@@ -236,268 +277,85 @@ class _DailyRewardScreenState extends State<DailyRewardScreen> {
       });
     }
 
-    return List.generate(7, (i) {
-      final day        = days[i];
-      final date       = day['date'] as String? ?? '';
-      final collected  = day['collected']   as bool? ?? false;
-      final isToday    = day['is_today']    as bool? ?? false;
-      final isFuture   = day['is_future']   as bool? ?? false;
-      final canCollect = day['can_collect'] as bool? ?? false;
-      final qualified  = day['qualified']   as bool? ?? false;
-      final liveMin    = (day['live_minutes'] as num?)?.toInt() ?? 0;
-      final minsNeeded = (day['mins_needed']  as num?)?.toInt() ?? 40;
-      final diamonds   = (day['diamonds']     as num?)?.toInt() ?? 4000;
-      final isCollecting = _collecting.contains(date);
+    bool flag(Map<String, dynamic> d, String k) => d[k] as bool? ?? false;
+    int diamondsOf(Map<String, dynamic> d) => (d['diamonds'] as num?)?.toInt() ?? 4000;
 
-      return Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: _DayRow(
-          dayName:      _dayNames[i],
-          date:         date,
-          diamonds:     diamonds,
-          collected:    collected,
-          isToday:      isToday,
-          isFuture:     isFuture,
-          canCollect:   canCollect,
-          qualified:    qualified,
-          liveMinutes:  liveMin,
-          minsNeeded:   minsNeeded,
-          isCollecting: isCollecting,
-          onCollect:    canCollect ? () => _collect(date) : null,
-        ),
-      );
-    });
-  }
-}
+    final todayIdx = days.indexWhere((d) => flag(d, 'is_today'));
 
-// ── Day Row ───────────────────────────────────────────────────────────────────
+    // This Week: today's session progress (same texts as before) and the
+    // diamonds earned this week (collected + ready to collect).
+    final today     = todayIdx == -1 ? null : days[todayIdx];
+    final liveMin   = (today?['live_minutes'] as num?)?.toInt() ?? 0;
+    final qualified = today != null && flag(today, 'qualified');
+    final weekTotal = days
+        .where((d) => flag(d, 'collected') || flag(d, 'can_collect'))
+        .fold<int>(0, (sum, d) => sum + diamondsOf(d));
 
-class _DayRow extends StatelessWidget {
-  final String      dayName;
-  final String      date;
-  final int         diamonds;
-  final bool        collected;
-  final bool        isToday;
-  final bool        isFuture;
-  final bool        canCollect;
-  final bool        qualified;
-  final int         liveMinutes;
-  final int         minsNeeded;
-  final bool        isCollecting;
-  final VoidCallback? onCollect;
+    final children = <Widget>[
+      DrWeekCard(
+        height:      weekH,
+        qualified:   qualified,
+        total:       weekTotal,
+        sessionText: qualified
+            ? '✓ $liveMin mins continuous — Qualified!'
+            : 'Longest session: $liveMin / 40 mins',
+      ),
+      SizedBox(height: gap),
+    ];
 
-  const _DayRow({
-    required this.dayName,
-    required this.date,
-    required this.diamonds,
-    required this.collected,
-    required this.isToday,
-    required this.isFuture,
-    required this.canCollect,
-    required this.qualified,
-    required this.liveMinutes,
-    required this.minsNeeded,
-    required this.isCollecting,
-    this.onCollect,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final Color bg, border, labelColor;
-
-    if (collected) {
-      bg         = const Color(0xFF27AE60).withOpacity(0.10);
-      border     = const Color(0xFF27AE60).withOpacity(0.4);
-      labelColor = const Color(0xFF27AE60);
-    } else if (canCollect && isToday) {
-      // Today AND can collect — bright gold with stronger border
-      bg         = const Color(0xFFFFD700).withOpacity(0.12);
-      border     = const Color(0xFFFFD700);
-      labelColor = const Color(0xFFFFD700);
-    } else if (canCollect) {
-      bg         = const Color(0xFFFFD700).withOpacity(0.08);
-      border     = const Color(0xFFFFD700).withOpacity(0.7);
-      labelColor = const Color(0xFFFFD700);
-    } else if (isToday) {
-      // Today but not yet qualified — purple highlight
-      bg         = const Color(0xFF6C3483).withOpacity(0.15);
-      border     = const Color(0xFF9B59B6);
-      labelColor = Colors.white;
-    } else if (isFuture) {
-      bg         = Colors.white.withOpacity(0.02);
-      border     = Colors.white10;
-      labelColor = Colors.white24;
-    } else {
-      // Past, not qualified
-      bg         = Colors.transparent;
-      border     = Colors.white10;
-      labelColor = Colors.white38;
+    if (today != null) {
+      final date = today['date'] as String? ?? '';
+      final canCollect = flag(today, 'can_collect');
+      children
+        ..add(DrTodayCard(
+          height:   todayH,
+          dayName:  _dayNames[todayIdx],
+          diamonds: diamondsOf(today),
+          busy:     _collecting.contains(date),
+          state: flag(today, 'collected')
+              ? DrTodayState.claimed
+              : canCollect
+                  ? DrTodayState.claimable
+                  : DrTodayState.notReady,
+          onClaim: canCollect ? () => _collect(date) : null,
+        ))
+        ..add(SizedBox(height: gap));
     }
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color:        bg,
-        borderRadius: BorderRadius.circular(14),
-        border:       Border.all(color: border,
-            width: (canCollect || isToday) ? 1.5 : 1),
-        boxShadow: canCollect
-            ? [BoxShadow(
-            color:      const Color(0xFFFFD700).withOpacity(0.12),
-            blurRadius: 10)]
-            : null,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              // Day name + today badge
-              Expanded(
-                child: Row(children: [
-                  Text(dayName,
-                      style: TextStyle(
-                          color:      labelColor,
-                          fontSize:   15,
-                          fontWeight: FontWeight.w600)),
-                  if (isToday) ...[
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color:        const Color(0xFF9B59B6).withOpacity(0.2),
-                        borderRadius: BorderRadius.circular(8),
-                        border:       Border.all(
-                            color: const Color(0xFF9B59B6).withOpacity(0.5)),
-                      ),
-                      child: const Text('Today',
-                          style: TextStyle(
-                              color: Color(0xFF9B59B6),
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                ]),
-              ),
+    // The other days, in weekday order.
+    var first = true;
+    for (var i = 0; i < 7; i++) {
+      if (i == todayIdx) continue;
+      final day        = days[i];
+      final date       = day['date'] as String? ?? '';
+      final canCollect = flag(day, 'can_collect');
+      final DrDayState state;
+      if (flag(day, 'collected')) {
+        state = DrDayState.claimed;
+      } else if (canCollect) {
+        state = DrDayState.claimable;
+      } else if (flag(day, 'is_future')) {
+        state = DrDayState.locked;
+      } else {
+        state = DrDayState.missed; // past, not qualified
+      }
+      if (!first) children.add(SizedBox(height: rowGap));
+      first = false;
+      children.add(DrDayRow(
+        height:    rowH,
+        dayName:   _dayNames[i],
+        shortName: _shortNames[i],
+        diamonds:  diamondsOf(day),
+        state:     state,
+        busy:      _collecting.contains(date),
+        onClaim:   canCollect ? () => _collect(date) : null,
+      ));
+    }
 
-              // Reward amount
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                Text(
-                  diamonds.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ','),
-                  style: TextStyle(
-                      color:      labelColor,
-                      fontSize:   13,
-                      fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(width: 4),
-                const DiamondIcon(size: 13),
-              ]),
+    children
+      ..add(SizedBox(height: gap))
+      ..add(DrTipCard(height: tipH));
 
-              const SizedBox(width: 12),
-
-              // Action: collected / collect button / lock / missed
-              if (collected)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color:        const Color(0xFF27AE60).withOpacity(0.15),
-                    borderRadius: BorderRadius.circular(8),
-                    border:       Border.all(
-                        color: const Color(0xFF27AE60).withOpacity(0.4)),
-                  ),
-                  child: const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.check_circle, color: Color(0xFF27AE60), size: 14),
-                    SizedBox(width: 4),
-                    Text('Collected',
-                        style: TextStyle(
-                            color: Color(0xFF27AE60),
-                            fontSize: 11, fontWeight: FontWeight.bold)),
-                  ]),
-                )
-              else if (canCollect)
-                GestureDetector(
-                  onTap: isCollecting ? null : onCollect,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFFFFD700), Color(0xFFB8860B)],
-                      ),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: isCollecting
-                        ? const SizedBox(
-                        width: 14, height: 14,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.black))
-                        : const Text('Collect',
-                        style: TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12)),
-                  ),
-                )
-              else if (isFuture)
-                  const Icon(Icons.lock_outline, color: Colors.white12, size: 20)
-                else
-                // Past, not qualified (missed)
-                  const Icon(Icons.remove_circle_outline,
-                      color: Colors.white24, size: 20),
-            ],
-          ),
-
-          // Progress bar — show for non-future days that aren't collected
-          if (!isFuture && !collected) ...[
-            const SizedBox(height: 10),
-            _ProgressBar(
-              liveMinutes: liveMinutes,
-              qualified:   qualified,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-// ── Live minutes progress bar ─────────────────────────────────────────────────
-
-class _ProgressBar extends StatelessWidget {
-  final int  liveMinutes;
-  final bool qualified;
-
-  const _ProgressBar({required this.liveMinutes, required this.qualified});
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = (liveMinutes / 40).clamp(0.0, 1.0);
-    final Color barColor = qualified
-        ? const Color(0xFFFFD700)
-        : const Color(0xFF9B59B6);
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value:           progress,
-            minHeight:       5,
-            backgroundColor: Colors.white10,
-            valueColor:      AlwaysStoppedAnimation<Color>(barColor),
-          ),
-        ),
-        const SizedBox(height: 5),
-        Text(
-          qualified
-              ? '✓ $liveMinutes mins continuous — Qualified!'
-              : 'Longest session: $liveMinutes / 40 mins',
-          style: TextStyle(
-              color:    qualified ? const Color(0xFFFFD700) : Colors.white38,
-              fontSize: 11,
-              fontWeight: qualified ? FontWeight.w600 : FontWeight.normal),
-        ),
-      ],
-    );
+    return Column(key: const ValueKey('content'), children: children);
   }
 }
