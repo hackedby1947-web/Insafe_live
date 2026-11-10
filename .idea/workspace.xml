@@ -11,10 +11,8 @@
   <component name="ChangeListManager">
     <list default="true" id="0accd4d6-7f82-4446-9ff3-0a3889bbbf6d" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/daily_reward/daily_reward_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/daily_reward/daily_reward_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/leaderboard/leaderboard_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/leaderboard/leaderboard_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/leaderboard/widgets/lb_list.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/leaderboard/widgets/lb_list.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/leaderboard/widgets/lb_podium.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/leaderboard/widgets/lb_podium.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/router/app_router.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/router/app_router.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/profile/screens/profile_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/profile/screens/profile_screen.dart" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

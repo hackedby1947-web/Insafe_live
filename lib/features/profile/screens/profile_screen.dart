@@ -308,7 +308,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: ProfileLevelCard(
                         level:       user.level,
-                        onViewLevel: () => adThen('/level'),
+                        onViewLevel: () => adThen('/my-level'),
                       ),
                     ),
                     gap,
@@ -330,7 +330,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             if (context.mounted) context.push('/withdraw');
                           },
                         ),
-                        onMyLevel: () => adThen('/level'),
+                        onMyLevel: () => adThen('/my-level'),
                       ),
                     ),
                     gap,
