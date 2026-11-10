@@ -9,6 +9,7 @@
 // import '../../party_video/party_video_player.dart';
 // import 'package:webview_flutter/webview_flutter.dart';
 // import 'package:flutter/material.dart';
+import '../../../core/widgets/diamond_icon.dart';
 // import '../../../core/widgets/framed_avatar.dart';
 // import 'package:flutter/services.dart';
 // import 'package:flutter_bloc/flutter_bloc.dart';
@@ -4563,7 +4564,8 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Text('💎 ', style: TextStyle(fontSize: 24)),
+                        const DiamondIcon(size: 32),
+                        const SizedBox(width: 6),
                         Text(
                           '+${state.diamondReward}',
                           style: const TextStyle(
@@ -6710,8 +6712,10 @@ class _TopBar extends StatelessWidget {
                             GestureDetector(
                               onTap: () => _showTopGifters(context, state.roomId),
                               child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                const _DiamondIcon(size: 13),
-                                const SizedBox(width: 3),
+                                // 19 dp: column (name + amount) stays < 40 dp avatar,
+                                // so the pill height is unchanged.
+                                const DiamondIcon(size: 19),
+                                const SizedBox(width: 4),
                                 Flexible(
                                   child: Text(_fmtCount(state.hostDiamondBalance),
                                       maxLines: 1,
@@ -6958,47 +6962,6 @@ class _ChampionshipCard extends StatelessWidget {
       );
 }
 
-/// Blue diamond (Material has none) — drawn with a CustomPainter.
-class _DiamondIcon extends StatelessWidget {
-  final double size;
-  const _DiamondIcon({this.size = 14});
-
-  @override
-  Widget build(BuildContext context) =>
-      CustomPaint(size: Size(size, size * 0.85), painter: _DiamondPainter());
-}
-
-class _DiamondPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size s) {
-    final w = s.width, h = s.height;
-    final outline = Path()
-      ..moveTo(w * 0.22, 0)
-      ..lineTo(w * 0.78, 0)
-      ..lineTo(w, h * 0.32)
-      ..lineTo(w * 0.5, h)
-      ..lineTo(0, h * 0.32)
-      ..close();
-    canvas.drawPath(
-      outline,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter, end: Alignment.bottomCenter,
-          colors: [Color(0xFF9BE7FF), Color(0xFF2F9BFF), Color(0xFF1565C0)],
-        ).createShader(Offset.zero & s),
-    );
-    final facet = Paint()
-      ..color = Colors.white.withOpacity(0.55)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = w * 0.06;
-    canvas.drawLine(Offset(0, h * 0.32), Offset(w, h * 0.32), facet);
-    canvas.drawLine(Offset(w * 0.35, h * 0.32), Offset(w * 0.5, h), facet);
-    canvas.drawLine(Offset(w * 0.65, h * 0.32), Offset(w * 0.5, h), facet);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter old) => false;
-}
 
 class _CinematicOverlay extends StatelessWidget {
   const _CinematicOverlay();
@@ -7942,8 +7905,7 @@ class _GiftersListState extends State<_GiftersList>
                         color:      Color(0xFF3498DB),
                         fontWeight: FontWeight.bold,
                         fontSize:   14)),
-                const Text('💎',
-                    style: TextStyle(fontSize: 10)),
+                const DiamondIcon(size: 14),
               ]),
             ]),
           ),

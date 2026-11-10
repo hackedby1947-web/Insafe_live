@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../core/widgets/diamond_icon.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:marquee/marquee.dart';
 
@@ -409,8 +410,8 @@ class _SeatTile extends StatelessWidget {
                       border: Border.all(color: const Color(0xFFFFD700).withOpacity(0.6)),
                     ),
                     child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Text('💎', style: TextStyle(fontSize: 9)),
-                      const SizedBox(width: 2),
+                      const DiamondIcon(size: 12),
+                      const SizedBox(width: 4),
                       Text(_fmtCoins(seat.giftCoins),
                           style: const TextStyle(fontSize: 9, color: Color(0xFFB9F2FF))),
                     ]),

@@ -180,10 +180,14 @@ class AppRouter {
 
       GoRoute(
         path: '/profile/:userId',
-        builder: (_, state) {
+        builder: (context, state) {
           final userId = state.pathParameters['userId']!;
+          // The logged-in user's id, so ProfileBloc can tell "me" (own
+          // profile, editable) from another user's profile.
+          final auth   = context.read<AuthBloc>().state;
+          final myId   = auth is AuthAuthenticated ? auth.user.id.toString() : '';
           return BlocProvider(
-            create: (_) => getIt.get<ProfileBloc>(param1: userId)
+            create: (_) => getIt.get<ProfileBloc>(param1: userId, param2: myId)
               ..add(LoadProfileEvent(userId)),
             child: ProfileScreen(userId: userId),
           );
