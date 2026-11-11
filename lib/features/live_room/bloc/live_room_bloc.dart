@@ -3392,6 +3392,11 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   StreamSubscription<RealtimeEvent>? _eventSub;
   Map<String, dynamic>?               _pendingSeatData;
   List<CallParticipant>                _pendingCallParticipants = [];
+  // Latest camera state Agora reported per remote uid (true = camera off).
+  // Agora reports a stream only once when it starts, often BEFORE the
+  // participant arrives via call.joined / room.state — so it is remembered
+  // here and applied whenever participants are added.
+  final Map<int, bool> _remoteCameraOff = {};
   Timer? _heartbeatTimer;
   Timer? _viewerCountTimer;
   bool   _roomJoinSent  = false;
@@ -3498,6 +3503,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
     _joinStarted = true;
     _leaveInProgress = false; // a new visit may be left again
+    _remoteCameraOff.clear(); // camera reports belong to the previous room
     // Reset cancellation flag and create fresh cancel token for this join
     _joinCancelled = false;
     _cancelToken   = CancelToken();
@@ -4054,6 +4060,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     if (state.remoteHostUid == e.uid) {
       emit(state.copyWith(remoteHostUid: null));
     }
+    _remoteCameraOff.remove(e.uid); // their stream is gone
     final uids = List<int>.from(state.remoteAudioUids)..remove(e.uid);
     emit(state.copyWith(remoteAudioUids: uids));
   }
@@ -4065,14 +4072,28 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     }
     // Update call participant camera state based on Agora's report
     // This is the source of truth — fires for ALL remote users including
-    // those already publishing when a new viewer joins
+    // those already publishing when a new viewer joins.
+    // Remember it: the participant may not be in the list yet (late joiner,
+    // room switch) — it is applied when call.joined / room.state adds them.
+    _remoteCameraOff[e.uid] = e.isMuted;
+    var changed = false;
     final participants = state.callParticipants.map((p) {
-      if (p.uid == e.uid) return p.copyWith(isCameraOff: e.isMuted);
+      if (p.uid == e.uid && p.isCameraOff != e.isMuted) {
+        changed = true;
+        return p.copyWith(isCameraOff: e.isMuted);
+      }
       return p;
     }).toList();
-    if (participants.toString() != state.callParticipants.toString()) {
+    if (changed) {
       emit(state.copyWith(callParticipants: participants));
     }
+  }
+
+  /// Applies the camera state Agora already reported for this participant
+  /// (if any) — Agora is the source of truth over the WS default.
+  CallParticipant _withAgoraCamera(CallParticipant p) {
+    final off = _remoteCameraOff[p.uid];
+    return off == null || off == p.isCameraOff ? p : p.copyWith(isCameraOff: off);
   }
 
   Future<void> _onRealtime(RealtimeEventReceived e, Emitter<LiveRoomState> emit) async {
@@ -4613,14 +4634,18 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         }
 
       case 'call.joined':
-        final newParticipant = CallParticipant(
-          uid:         ev.data['agora_uid'] as int?   ?? 0,
+        // agora_uid may be missing or a string → fall back to user_id
+        // (the Agora uid IS the user id, see joinChannel in _onJoin), the
+        // same way room.state does. Camera: Agora's report if it came first.
+        final newParticipant = _withAgoraCamera(CallParticipant(
+          uid:         int.tryParse(ev.data['agora_uid']?.toString() ?? '') ??
+              int.tryParse(ev.data['user_id']?.toString() ?? '') ?? 0,
           userId:      ev.data['user_id'].toString(),
           username:    ev.data['username'] as String? ?? '',
           avatarUrl:   ev.data['avatar']    as String?,
           frameUrl:    ev.data['frame_url']  as String?,
           isCameraOff: true,
-        );
+        ));
         final participants = List<CallParticipant>.from(state.callParticipants);
         if (!participants.any((p) => p.userId == newParticipant.userId)) {
           participants.add(newParticipant);
@@ -4891,8 +4916,8 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         if (rawCallParticipants != null) {
           callParticipants = rawCallParticipants
               .whereType<Map<String, dynamic>>()
-              .map((p) => CallParticipant(
-            uid:         p['agora_uid'] as int? ??
+              .map((p) => _withAgoraCamera(CallParticipant(
+            uid:         int.tryParse(p['agora_uid']?.toString() ?? '') ??
                 int.tryParse(p['user_id']?.toString() ?? '0') ?? 0,
             userId:      p['user_id']?.toString() ?? '',
             username:    p['username']  as String? ?? '',
@@ -4900,7 +4925,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
             frameUrl:    p['frame_url']  as String?,
             isCameraOff: p['camera_off']      as bool? ?? true,
             wsDropped:   p['ws_disconnected'] as bool? ?? false,
-          ))
+          )))
               .toList();
 
           // If getRoom hasn't completed yet (state.currentUserId empty),

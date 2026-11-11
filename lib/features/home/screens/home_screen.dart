@@ -1067,7 +1067,7 @@ class _CategoryRow extends StatelessWidget {
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
                   if (cat.filter == '_shopping') {
-                    // TODO: open Shopping (e-commerce) screen
+                    context.push('/shopping');
                     return;
                   }
                   isGames

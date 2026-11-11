@@ -43,6 +43,30 @@ class CallParticipant {
         isCameraOff: isCameraOff ?? this.isCameraOff,
         wsDropped:   wsDropped   ?? this.wsDropped,
       );
+
+  // Value equality: changes (e.g. camera on/off) are detected and emitted.
+  // Before, two participant lists always compared equal by toString()
+  // ("Instance of 'CallParticipant'"), so camera updates were dropped.
+  @override
+  bool operator ==(Object other) =>
+      other is CallParticipant &&
+      other.uid         == uid &&
+      other.userId      == userId &&
+      other.username    == username &&
+      other.avatarUrl   == avatarUrl &&
+      other.frameUrl    == frameUrl &&
+      other.isMuted     == isMuted &&
+      other.isCameraOff == isCameraOff &&
+      other.wsDropped   == wsDropped;
+
+  @override
+  int get hashCode => Object.hash(
+      uid, userId, username, avatarUrl, frameUrl, isMuted, isCameraOff, wsDropped);
+
+  @override
+  String toString() =>
+      'CallParticipant(uid: $uid, userId: $userId, cameraOff: $isCameraOff, '
+      'muted: $isMuted, wsDropped: $wsDropped)';
 }
 
 /// Pending call request from a viewer

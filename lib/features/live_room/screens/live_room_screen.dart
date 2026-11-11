@@ -7104,6 +7104,12 @@ class _ParticipantTile extends StatelessWidget {
     required this.currentUserId,
   });
 
+  /// My own tile follows my local camera toggle (Agora never reports my own
+  /// stream back to me); everyone else follows the participant list.
+  bool get _cameraOff => participant.userId == currentUserId
+      ? bloc.state.isCameraOff
+      : participant.isCameraOff;
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -7123,7 +7129,7 @@ class _ParticipantTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             // Remote video or avatar fallback
-            if (!participant.isCameraOff && agora.isInitialized)
+            if (!_cameraOff && agora.isInitialized)
             // Show local preview for self, remote view for others
               participant.userId == currentUserId
                   ? agora.localVideoView()
@@ -7152,7 +7158,7 @@ class _ParticipantTile extends StatelessWidget {
               ),
 
             // Camera off overlay
-            if (participant.isCameraOff)
+            if (_cameraOff)
               Container(
                 color: Colors.black54,
                 child: const Center(

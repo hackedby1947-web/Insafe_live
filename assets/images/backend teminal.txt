@@ -1,0 +1,18 @@
+cd /www/wwwroot/kinglive2
+
+# 1) Cache notun kore banan (www user hishebe)
+sudo -u www php artisan optimize:clear
+sudo -u www php artisan config:cache
+sudo -u www php artisan route:cache
+
+# 2) API/website reload
+sudo -u www php artisan octane:reload
+
+# 3) Queue worker restart
+sudo -u www php artisan queue:restart
+
+# 4) WebSocket server (ws:start) restart — supervisor diye
+sudo supervisorctl restart all
+
+# 5) Shob cholche kina check
+sudo supervisorctl status
