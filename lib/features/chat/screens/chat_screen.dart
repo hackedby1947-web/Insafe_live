@@ -71,8 +71,10 @@ class _ChatScreenState extends State<ChatScreen> {
       if (hasText != _hasText) setState(() => _hasText = hasText);
     });
     _scroll.addListener(() {
-      // Load older messages when scrolled to top
-      if (_scroll.position.pixels <= 80 && !_loadingMore && _hasMore) {
+      // Load older messages when scrolled near the top. The list is reversed,
+      // so the visual top is the END of the scroll range.
+      final p = _scroll.position;
+      if (p.pixels >= p.maxScrollExtent - 80 && !_loadingMore && _hasMore) {
         _loadMore();
       }
     });
@@ -110,7 +112,8 @@ class _ChatScreenState extends State<ChatScreen> {
         _page     = 2;
         _loading  = false;
       });
-      _scrollToBottom();
+      // No scroll on open: the reversed list already starts at the newest
+      // message (was: animateTo(maxScrollExtent) → visible scroll from top).
       _listenWs();
     } catch (e) {
       if (!mounted) return;
@@ -121,7 +124,6 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _loadMore() async {
     if (!_hasMore || _loadingMore || _convId == null) return;
     setState(() => _loadingMore = true);
-    final prevLen = _messages.length;
     try {
       final msgs = await _api.getMessages(_convId!, page: _page);
       if (!mounted) return;
@@ -132,15 +134,9 @@ class _ChatScreenState extends State<ChatScreen> {
         _page++;
         _loadingMore = false;
       });
-      // Maintain scroll position (don't jump to top)
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scroll.hasClients) {
-          final added = _messages.length - prevLen;
-          // Approximate: keep user at same message
-          _scroll.jumpTo((_scroll.position.pixels + added * 60).clamp(
-              0, _scroll.position.maxScrollExtent));
-        }
-      });
+      // No position fix needed: in the reversed list older messages are
+      // added ABOVE (end of the scroll range), so the messages on screen stay
+      // exactly where they are (the old "+ added * 60" guess made it jump).
     } catch (_) {
       if (mounted) setState(() => _loadingMore = false);
     }
@@ -153,23 +149,32 @@ class _ChatScreenState extends State<ChatScreen> {
           final msg = DmMessage.fromJson(
               event.data['message'] as Map<String, dynamic>);
           if (msg.conversationId == _convId && mounted) {
+            // At (or within ~150 dp of) the newest message → follow it.
+            // Reading older messages → stay where you are.
+            final atBottom = _isNearBottom();
             setState(() => _messages.add(msg));
-            _scrollToBottom();
+            if (atBottom) _scrollToBottom();
           }
         } catch (_) {}
       }
     });
   }
 
+  /// Newest message = offset 0 (the list is reversed). Short animation is
+  /// only used for NEW messages (sent / received), never on open.
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 300),
+      if (_scroll.hasClients && _scroll.position.pixels > 0) {
+        _scroll.animateTo(0,
+            duration: const Duration(milliseconds: 250),
             curve: Curves.easeOut);
       }
     });
   }
+
+  /// True when the view is at the newest message or within ~150 dp of it.
+  bool _isNearBottom() =>
+      !_scroll.hasClients || _scroll.position.pixels <= 150;
 
   Future<void> _sendText() async {
     final text = _ctrl.text.trim();
@@ -461,13 +466,20 @@ class _ChatScreenState extends State<ChatScreen> {
             style: const TextStyle(color: ChatColors.lavender, fontSize: 14)),
       ]));
     }
+    // reverse: true → the list starts at the BOTTOM (newest message) on the
+    // very first frame; no scrolling on open. _messages stays oldest → newest;
+    // only the index is mapped here (list index 0 = newest = _messages.last).
+    // The padding keeps its visual sides (SliverPadding handles reverse).
+    final n = _messages.length;
     return ListView.builder(
       controller: _scroll,
+      reverse: true,
       padding: EdgeInsets.fromLTRB(12, headerH + 10, 12, 12),
-      itemCount: _messages.length + (_loadingMore ? 1 : 0),
+      itemCount: n + (_loadingMore ? 1 : 0),
       itemBuilder: (_, i) {
-        // Show spinner at top for loading older messages
-        if (_loadingMore && i == 0) {
+        // Show spinner at top for loading older messages (last index when
+        // reversed = visual top)
+        if (_loadingMore && i == n) {
           return const Padding(
             padding: EdgeInsets.all(12),
             child: Center(child: SizedBox(
@@ -477,7 +489,7 @@ class _ChatScreenState extends State<ChatScreen> {
             )),
           );
         }
-        final msgIndex = _loadingMore ? i - 1 : i;
+        final msgIndex = n - 1 - i; // chronological index in _messages
         final msg = _messages[msgIndex];
         final bubble = _MessageBubble(
           msg: msg,

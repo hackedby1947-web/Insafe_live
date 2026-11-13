@@ -4837,7 +4837,8 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
           Positioned(
             top:  MediaQuery.of(ctx).padding.top + 72,
             left: 12,
-            child: const _LiveTimer(),
+            // Server start time → correct after background / screen off / rebuild.
+            child: _LiveTimer(startedAt: state.roomStartedAt),
           ),
 
         // ── Room password pill — visible to everyone in room ─────────────────
@@ -6877,11 +6878,12 @@ class _TopBar extends StatelessWidget {
                             fontWeight: FontWeight.w900, letterSpacing: 0.3)),
                   ]),
                 ),
-                // Live time — host only (viewers don't see it). Counts from the
-                // moment the host's live screen opened.
+                // Live time — host only (viewers don't see it). Computed from
+                // the server's started_at (was: a counter from screen open that
+                // lost time in background and reset on rebuild).
                 if (state.isHost) ...[
                   const SizedBox(width: 6),
-                  const _LiveTimer(compact: true),
+                  _LiveTimer(startedAt: state.roomStartedAt, compact: true),
                 ],
                 const Spacer(),
                 _ChampionshipCard(onTap: () => context.push('/leaderboard')),
@@ -8057,7 +8059,7 @@ class _LiveTimer extends StatefulWidget {
   State<_LiveTimer> createState() => _LiveTimerState();
 }
 
-class _LiveTimerState extends State<_LiveTimer> {
+class _LiveTimerState extends State<_LiveTimer> with WidgetsBindingObserver {
   late Timer  _timer;
   int         _seconds         = 0;
   bool        _rewardNotified  = false; // show milestone once only
@@ -8067,7 +8069,10 @@ class _LiveTimerState extends State<_LiveTimer> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _seconds = _elapsed();
+    // Rebuilt after 40 min (e.g. layout change) → don't show the milestone again.
+    if (widget.startedAt != null && _seconds >= 2400) _rewardNotified = true;
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
       setState(() => _seconds = widget.startedAt != null ? _elapsed() : _seconds + 1);
@@ -8088,9 +8093,18 @@ class _LiveTimerState extends State<_LiveTimer> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer.cancel();
     _milestoneTimer?.cancel();
     super.dispose();
+  }
+
+  /// Back from background / screen off: show the real time right away.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && widget.startedAt != null) {
+      setState(() => _seconds = _elapsed());
+    }
   }
 
   int _elapsed() {

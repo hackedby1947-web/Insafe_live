@@ -6,11 +6,11 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'core/widgets/interstitial_ad_manager.dart';
 import 'features/auth/bloc/auth_bloc.dart';
 import 'package:app_links/app_links.dart';
-import 'package:go_router/go_router.dart';
 
 import 'core/di/injection.dart';
 import 'core/services/app_config_service.dart';
 import 'core/services/realtime_service.dart';
+import 'core/services/live_link_handler.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/services/push_notification_service.dart';
@@ -83,7 +83,6 @@ class KingLiveApp extends StatefulWidget {
 
 class _KingLiveAppState extends State<KingLiveApp> with WidgetsBindingObserver {
   final _appLinks    = AppLinks();
-  String? _pendingRoomId; // room to join after auth completes
 
   @override
   void initState() {
@@ -116,47 +115,20 @@ class _KingLiveAppState extends State<KingLiveApp> with WidgetsBindingObserver {
   }
 
   void _initDeepLinks() {
+    // Live links (https://insafapi.insafelive.com/live/<uuid>) are handled by
+    // LiveLinkHandler: it waits for splash + login, validates the link,
+    // debounces repeats and leaves the current room before joining.
     try {
-      _appLinks.uriLinkStream.listen((uri) {
-        _handleDeepLink(uri);
-      });
+      _appLinks.uriLinkStream.listen(
+        LiveLinkHandler.instance.handle,
+        onError: (_) {},
+      );
       _appLinks.getInitialLink().then((uri) {
-        if (uri != null) _handleDeepLink(uri);
+        if (uri != null) LiveLinkHandler.instance.handle(uri);
       }).catchError((_) {});
     } catch (e) {
-      debugPrint('Deep link init failed: \$e');
+      debugPrint('Deep link init failed: $e');
     }
-  }
-
-  void _handleDeepLink(Uri uri) {
-    final segments = uri.pathSegments;
-    if (segments.isNotEmpty && segments[0] == 'live' && segments.length > 1) {
-      final roomId = segments[1];
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final ctx = AppRouter.navigatorKey.currentContext;
-        if (ctx == null) { _pendingRoomId = roomId; return; }
-
-        final authState = ctx.read<AuthBloc>().state;
-        if (authState is AuthAuthenticated) {
-          // Already logged in — navigate immediately
-          ctx.push('/live/$roomId');
-        } else {
-          // Not logged in — save room ID, will navigate after login
-          _pendingRoomId = roomId;
-          debugPrint('[DeepLink] Saved pending room: $roomId — waiting for auth');
-        }
-      });
-    }
-  }
-
-  void _navigatePendingLink() {
-    if (_pendingRoomId == null) return;
-    final roomId = _pendingRoomId!;
-    _pendingRoomId = null;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      AppRouter.navigatorKey.currentContext?.push('/live/$roomId');
-      debugPrint('[DeepLink] Navigating to pending room: $roomId');
-    });
   }
 
   @override
@@ -176,8 +148,9 @@ class _KingLiveAppState extends State<KingLiveApp> with WidgetsBindingObserver {
       ],
       child: BlocListener<AuthBloc, AuthState>(
           listener: (context, state) {
-            if (state is AuthAuthenticated && _pendingRoomId != null) {
-              _navigatePendingLink();
+            if (state is AuthAuthenticated) {
+              // A live link that arrived before login opens now.
+              LiveLinkHandler.instance.tryOpenPending();
             }
             // Navigate to login on logout
             if (state is AuthUnauthenticated) {

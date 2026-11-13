@@ -3660,7 +3660,8 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         isLoading:           false,
         roomType:            type,
         host:                roomJson['host'] as Map<String, dynamic>?,
-        roomStartedAt:       DateTime.tryParse(roomJson['started_at']?.toString() ?? '')?.toLocal(),
+        roomStartedAt:       _startOnDeviceClock(
+            roomJson['started_at'], roomData['server_time']),
         channelId:           channel,
         agoraToken:          token,
         hostUid:             hostUid,
@@ -3858,6 +3859,19 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     }
   }
 
+  /// The live's start time expressed on THIS phone's clock, so
+  /// `DateTime.now() - start` is right even if the phone clock is wrong.
+  /// Uses the server's `server_time` when the API sends it (older servers
+  /// don't → plain started_at, as before).
+  DateTime? _startOnDeviceClock(Object? startedAtRaw, Object? serverTimeRaw) {
+    final started = DateTime.tryParse(startedAtRaw?.toString() ?? '');
+    if (started == null) return null;
+    final serverNow = DateTime.tryParse(serverTimeRaw?.toString() ?? '');
+    if (serverNow == null) return started.toLocal();
+    final offset = DateTime.now().difference(serverNow); // phone − server
+    return started.add(offset).toLocal();
+  }
+
   void _startJoinWatchdog() {
     _joinWatchdog?.cancel();
     _joinWatchdog = Timer(_joinTimeout, () {
@@ -3955,6 +3969,16 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   // ── Verify room still live after background resume ────────────────────────
 
   Future<void> _onVerifyRoom(VerifyRoomStillLiveEvent e, Emitter<LiveRoomState> emit) async {
+    // Host is back (screen on / app resumed): report "still here" FIRST.
+    // If the phone blocked the network in the background, the server may
+    // have closed the room at the last heartbeat; a fresh heartbeat lets
+    // /rooms/{id}/end extend ended_at to the real end ("host_late") instead
+    // of cutting the live at the moment the screen went off.
+    try {
+      await _roomApi.heartbeat(e.roomId);
+    } catch (err) {
+      debugPrint('[LiveRoomBloc] resume heartbeat failed: $err');
+    }
     try {
       final room = await _roomApi.getRoom(e.roomId);
       final status = room['status'] as String? ?? 'live';
