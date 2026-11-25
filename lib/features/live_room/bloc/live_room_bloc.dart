@@ -3369,12 +3369,22 @@ import '../../../core/models/room_seat.dart';
 import 'package:dio/dio.dart';
 import '../../../core/services/agora_service.dart';
 import '../../../core/services/beauty_service.dart';
+import '../../../core/services/foreground_service.dart';
 import '../../../core/services/realtime_service.dart';
+import '../../../core/constants/live_constants.dart';
 import '../widgets/audio_seat_board.dart' show kSeatEmojis;
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:voxa_rtc_engine/voxa_rtc_engine.dart'
+    show ConnectionStateType, ConnectionChangedReasonType, LocalAudioStreamState,
+         LocalAudioStreamReason, LocalVideoStreamState;
 import '../../party_video/party_video_api.dart';
 
 part 'live_room_event.dart';
 part 'live_room_state.dart';
+
+/// live_stability: show a tile right away (default avatar, then the real
+/// name) when Agora reports a call guest the server has not announced yet.
+const kShowPlaceholderForUnknownAgoraUsers = true;
 
 class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   final RealtimeService _realtime;
@@ -3397,6 +3407,35 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   // participant arrives via call.joined / room.state — so it is remembered
   // here and applied whenever participants are added.
   final Map<int, bool> _remoteCameraOff = {};
+  // live_stability ─────────────────────────────────────────────────────────
+  static const _syncInterval = LiveConstants.syncInterval;
+  Timer? _syncTimer;                                   // periodic room.sync
+  final Set<int> _agoraRemoteUids  = {};               // broadcasters Agora sees now
+  final Set<int> _placeholderUids  = {};               // tiles made before the server event
+  final Map<int, Map<String, String?>> _identityCache = {}; // uid → name/avatar/frame
+  final Set<int> _identityRequested = {};
+  bool _recoveringLive = false;
+  // live_stability_v2 ──────────────────────────────────────────────────────
+  Timer? _postConnectSync;       // one room.sync after a (re)connect
+  Timer? _waitHostTimer;         // viewer waits for room.reopened
+  Timer? _guestMissingTimer;     // guest not in the server's call list
+  bool   _guestInServerList = true;
+  bool   _guestReannounced  = false;
+  Timer? _rtcBadTimer;           // RTC not connected for too long
+  Timer? _mediaRecoveryTimer;    // mic / camera recovery steps
+  int    _mediaRecoveryStep = 0;
+  bool   _rtcRejoining   = false;
+  int    _rtcRejoinCount = 0;      // capped; reset when Agora is connected
+  bool   _micInterrupted = false;  // phone/VoIP call holds the mic
+  bool   _tokenRenewing  = false;
+  bool   _appPaused      = false;
+  bool   _awaySent       = false;  // host told the server "host.away"
+  bool   _serverClosedUnrecovered = false; // → endRoom(no_extend)
+  bool   _chatBaselineSet = false;
+  int    _lastChatMsgId   = 0;
+  final Set<int> _seenChatIds      = {};
+  final Set<int> _explicitLeftUids = {}; // server said left / kicked
+  // ─────────────────────────────────────────────────────────────────────────
   Timer? _heartbeatTimer;
   Timer? _viewerCountTimer;
   bool   _roomJoinSent  = false;
@@ -3489,6 +3528,282 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         emit(state.copyWith(videoBoxOffset: e.offset)));
   }
 
+  // ── live_stability_v2 ─────────────────────────────────────────────────────
+
+  @override
+  void onChange(Change<LiveRoomState> change) {
+    super.onChange(change);
+    final prev = change.currentState;
+    final next = change.nextState;
+    // H: the live is over → stop BOTH heartbeats and every live timer at once,
+    // so the time on the "live ended" screen is never counted.
+    if (!prev.streamEnded && next.streamEnded) {
+      liveHealthLog('live over → heartbeats and live timers stopped');
+      _stopLiveTimers();
+    }
+    // F: a re-join after a reconnect tells the server "I am a call guest".
+    if (prev.isMeInCall != next.isMeInCall) {
+      _realtime.rejoinInCall = next.isMeInCall;
+      if (!next.isMeInCall) {
+        _guestMissingTimer?.cancel();
+        _guestMissingTimer = null;
+      }
+    }
+  }
+
+  void _resetV2State() {
+    _stopV2Timers();
+    _guestInServerList = true;
+    _guestReannounced  = false;
+    _mediaRecoveryStep = 0;
+    _rtcRejoining      = false;
+    _rtcRejoinCount    = 0;
+    _micInterrupted    = false;
+    _tokenRenewing     = false;
+    _awaySent          = false;
+    _serverClosedUnrecovered = false;
+    _chatBaselineSet   = false;
+    _lastChatMsgId     = 0;
+    _seenChatIds.clear();
+    _explicitLeftUids.clear();
+  }
+
+  void _stopV2Timers() {
+    for (final t in [_postConnectSync, _waitHostTimer, _guestMissingTimer, _rtcBadTimer, _mediaRecoveryTimer]) {
+      t?.cancel();
+    }
+    _postConnectSync = _waitHostTimer = _guestMissingTimer = _rtcBadTimer = _mediaRecoveryTimer = null;
+  }
+
+  void _stopLiveTimers() {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _stopV2Timers();
+    if (state.isHost) LiveForegroundService.clearHostHeartbeat();
+  }
+
+  /// I publish audio (host, call guest, or on a seat of an audio room).
+  bool get _shouldPublish {
+    if (state.isHost || state.isMeInCall) return true;
+    if (state.roomType != RoomType.video) {
+      return state.seats.any((s) => s.userId != null && s.userId == state.currentUserId);
+    }
+    return false;
+  }
+
+  /// What the USER chose (the recovery restores this, never a default).
+  bool get _wantMicOn    => !state.isMuted;
+  bool get _wantCameraOn => state.roomType == RoomType.video &&
+      (state.isHost || state.isMeInCall) && !state.isCameraOff && !_agora.isScreenSharing;
+
+  /// Re-apply the intended mic / camera state (after resume, a call, a
+  /// capture failure or an RTC re-join).
+  Future<void> _reapplyMedia(String why, {bool rePublish = false}) async {
+    if (isClosed || !_shouldPublish || !state.agoraJoined || state.streamEnded) return;
+    liveHealthLog('re-apply media ($why) mic=$_wantMicOn camera=$_wantCameraOn');
+    try {
+      await _agora.recoverLocalMedia(
+          micOn: _wantMicOn, cameraOn: _wantCameraOn, rePublish: rePublish);
+    } catch (e) {
+      liveHealthLog('re-apply media failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Mic / camera failed or stopped while I should publish: up to 3 steps
+  /// (enable+unmute → re-publish → channel re-join), each after a delay.
+  void _startMediaRecovery(String why) {
+    if (_mediaRecoveryTimer != null || isClosed) return;
+    if (_appPaused) {
+      liveHealthLog('media problem ($why) while in background → fixed on resume');
+      return;
+    }
+    _mediaRecoveryStep = 0;
+    liveHealthLog('media recovery start ($why)');
+    _mediaRecoveryTimer = Timer(LiveConstants.mediaRecoverySteps.first, () {
+      if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_media.step', data: {})));
+    });
+  }
+
+  bool get _localMediaOk {
+    final a = _agora.localAudioState;
+    final audioOk = a == LocalAudioStreamState.localAudioStreamStateRecording ||
+        a == LocalAudioStreamState.localAudioStreamStateEncoding;
+    if (!audioOk) return false;
+    if (!_wantCameraOn) return true;
+    final v = _agora.localVideoState;
+    return v == LocalVideoStreamState.localVideoStreamStateCapturing ||
+        v == LocalVideoStreamState.localVideoStreamStateEncoding;
+  }
+
+  /// Full Agora re-join of the same channel with a fresh token.
+  Future<void> _rejoinRtc(String why, Emitter<LiveRoomState> emit) async {
+    if (_rtcRejoining || isClosed || state.streamEnded || _leaveInProgress) return;
+    final roomId = state.roomId;
+    if (roomId.isEmpty) return;
+    if (_rtcRejoinCount >= 5) {
+      liveHealthLog('rtc re-join skipped ($why): 5 attempts without success');
+      return;
+    }
+    _rtcRejoinCount++;
+    _rtcRejoining = true;
+    liveHealthLog('rtc re-join ($why)');
+    emit(state.copyWith(rtcReconnecting: true));
+    try {
+      final res   = await _roomApi.refreshToken(roomId);
+      final token = res['agora_token'] as String?;
+      if (token == null || isClosed || state.roomId != roomId) {
+        _rtcRejoining = false;
+        return;
+      }
+      if (!isClosed) emit(state.copyWith(agoraToken: token));
+      await _agora.rejoinChannel(token);
+      // AgoraJoinedEvent finishes it (keeps the mute state, re-publishes).
+      // If that never comes (still offline), allow a later attempt.
+      Future<void>.delayed(const Duration(seconds: 15), () {
+        if (!isClosed && _rtcRejoining) {
+          _rtcRejoining = false;
+          liveHealthLog('rtc re-join not confirmed in 15 s');
+        }
+      });
+    } catch (e) {
+      liveHealthLog('rtc re-join failed: ${e.runtimeType}');
+      _rtcRejoining = false;
+    }
+  }
+
+  /// Token about to expire / expired → fetch a fresh one and give it to Agora.
+  Future<void> _renewRtcToken(bool willExpire, Emitter<LiveRoomState> emit) async {
+    if (_tokenRenewing || isClosed || state.roomId.isEmpty) return;
+    _tokenRenewing = true;
+    try {
+      final res   = await _roomApi.refreshToken(state.roomId);
+      final token = res['agora_token'] as String?;
+      if (token != null && !isClosed) {
+        await _agora.renewToken(token);
+        emit(state.copyWith(agoraToken: token));
+        liveHealthLog('rtc token renewed (${willExpire ? "before expiry" : "after expiry"})');
+      }
+    } catch (e) {
+      liveHealthLog('rtc token renew failed: ${e.runtimeType}');
+      if (!willExpire) await _rejoinRtcLater('token expired, renew failed');
+    } finally {
+      _tokenRenewing = false;
+    }
+  }
+
+  Future<void> _rejoinRtcLater(String why) async {
+    _rtcBadTimer?.cancel();
+    _rtcBadTimer = Timer(const Duration(seconds: 5), () {
+      if (!isClosed) {
+        add(RealtimeEventReceived(RealtimeEvent(type: '_rtc.bad_check', data: {'why': why})));
+      }
+    });
+  }
+
+  String get _rtcName => switch (_agora.connectionState) {
+        ConnectionStateType.connectionStateConnected    => 'connected',
+        ConnectionStateType.connectionStateReconnecting => 'reconnecting',
+        ConnectionStateType.connectionStateFailed       => 'failed',
+        ConnectionStateType.connectionStateConnecting   => 'connecting',
+        _                                               => 'disconnected',
+      };
+
+  /// Viewer: the server closed the room by a job → wait for room.reopened.
+  void _startWaitForHost(Emitter<LiveRoomState> emit, String why) {
+    if (state.isHost || state.streamEnded) return;
+    if (!state.waitingForHost) {
+      liveHealthLog('viewer waiting for host ($why), up to ${LiveConstants.waitForHost.inSeconds}s');
+      emit(state.copyWith(waitingForHost: true, hostReconnecting: false));
+    }
+    _waitHostTimer ??= Timer(LiveConstants.waitForHost, () {
+      if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_wait_host.timeout', data: {})));
+    });
+  }
+
+  static bool _isJobClose(Object? reason) =>
+      reason == 'stale_heartbeat' || reason == 'grace_timeout' || reason == 'host_ws_drop';
+
+  /// Guest: the server's call list (room.state / room.sync) does or does not
+  /// contain me.
+  void _checkGuestInList(List raw) {
+    if (!state.isMeInCall) return;
+    final me = state.currentUserId;
+    _guestInServerList = raw.whereType<Map>().any((p) => p['user_id']?.toString() == me);
+    if (_guestInServerList) {
+      _guestMissingTimer?.cancel();
+      _guestMissingTimer = null;
+      _guestReannounced  = false;
+      return;
+    }
+    _guestMissingTimer ??= Timer(LiveConstants.guestMissingReannounce, () {
+      _guestMissingTimer = null;
+      if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_guest.missing_check', data: {})));
+    });
+  }
+
+  /// Leave the call role locally (stop publishing, back to audience).
+  void _leaveCallLocally(String why, Emitter<LiveRoomState> emit) {
+    if (!state.isMeInCall) return;
+    liveHealthLog('leaving call role: $why');
+    _realtime.leaveCall(state.roomId);
+    emit(state.copyWith(isMeInCall: false));
+    Future.microtask(() async {
+      await _agora.setClientRole(false);
+      await _agora.muteLocalAudio(true);
+      await _agora.stopVideoPreview();
+    });
+  }
+
+  bool _eligibleRemote(int uid) {
+    final myUid = int.tryParse(state.currentUserId) ?? -1;
+    return uid > 0 && uid != myUid && uid != state.hostUid &&
+        uid != state.remoteHostUid && uid != state.screenShareUid;
+  }
+
+  CallParticipant _placeholderFor(int uid) {
+    final cached = _identityCache[uid];
+    return _withAgoraCamera(CallParticipant(
+      uid:         uid,
+      userId:      '$uid', // the Agora uid IS the user id (see joinChannel)
+      username:    cached?['name'] ?? 'ID ${uid + 100000}',
+      avatarUrl:   cached?['avatar'],
+      frameUrl:    cached?['frame'],
+      isCameraOff: true,
+    ));
+  }
+
+  /// G: add chat messages missed while the socket was down (dedupe by id).
+  void _appendMissedChat(List raw, Emitter<LiveRoomState> emit) {
+    final me = state.currentUserId;
+    final fresh = <ChatMessage>[];
+    final items = raw.whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList()
+      ..sort((a, b) => ((a['msg_id'] as int?) ?? 0).compareTo((b['msg_id'] as int?) ?? 0));
+    for (final m in items) {
+      final id = m['msg_id'] as int?;
+      if (id == null || _seenChatIds.contains(id)) continue;
+      _rememberChatId(id);
+      if (m['user_id']?.toString() == me) continue; // my own messages are already shown
+      fresh.add(ChatMessage.fromJson(m));
+    }
+    if (fresh.isEmpty) return;
+    liveHealthLog('chat gap filled: ${fresh.length} message(s)');
+    final list = List<ChatMessage>.from(state.chatMessages)..addAll(fresh);
+    while (list.length > 200) {
+      list.removeAt(0);
+    }
+    emit(state.copyWith(chatMessages: list));
+  }
+
+  void _rememberChatId(int id) {
+    _seenChatIds.add(id);
+    if (id > _lastChatMsgId) _lastChatMsgId = id;
+    if (_seenChatIds.length > 400) {
+      _seenChatIds.removeWhere((x) => x < _lastChatMsgId - 300);
+    }
+  }
+
   // ── Join ──────────────────────────────────────────────────────────────────
 
   Future<void> _onJoin(JoinRoomEvent e, Emitter<LiveRoomState> emit) async {
@@ -3504,6 +3819,9 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     _joinStarted = true;
     _leaveInProgress = false; // a new visit may be left again
     _remoteCameraOff.clear(); // camera reports belong to the previous room
+    _clearPlaceholderTracking(); // no ghost tiles from the previous room
+    _recoveringLive = false;
+    _resetV2State(); // live_stability_v2
     // Reset cancellation flag and create fresh cancel token for this join
     _joinCancelled = false;
     _cancelToken   = CancelToken();
@@ -3565,10 +3883,22 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
     if (e.isHost) {
       _sendHeartbeat(e.roomId);
-      _heartbeatTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _heartbeatTimer = Timer.periodic(LiveConstants.heartbeatInterval, (_) {
         _sendHeartbeat(e.roomId);
       });
+      // live_stability: second heartbeat from the foreground-service isolate,
+      // which keeps running when this isolate's timers are throttled.
+      LiveForegroundService.setHostHeartbeat(e.roomId);
     }
+
+    // live_stability: periodic re-sync of call participants (safety net — a
+    // lost WS event can never leave a tile or name missing for long).
+    _syncTimer?.cancel();
+    _syncTimer = Timer.periodic(_syncInterval, (_) {
+      if (!isClosed) {
+        add(RealtimeEventReceived(const RealtimeEvent(type: '_sync.tick', data: {})));
+      }
+    });
 
     // FIX: calling emit() from a timer after _onJoin finished throws
     // ("emit was called after an event handler completed") → the count never
@@ -3777,6 +4107,37 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           )));
         }
       };
+      // live_stability_v2: Agora health → this room (through events, never
+      // emitting from a callback).
+      _agora.onConnectionState = (s, r) {
+        if (!isClosed) {
+          add(RealtimeEventReceived(RealtimeEvent(
+              type: '_agora.conn', data: {'state': s, 'reason': r})));
+        }
+      };
+      _agora.onLocalAudioState = (s, r) {
+        if (!isClosed) {
+          add(RealtimeEventReceived(RealtimeEvent(
+              type: '_agora.audio', data: {'state': s, 'reason': r})));
+        }
+      };
+      _agora.onLocalVideoState = (s, r) {
+        if (!isClosed) {
+          add(RealtimeEventReceived(RealtimeEvent(
+              type: '_agora.video', data: {'state': s, 'reason': r})));
+        }
+      };
+      _agora.onRejoined = () {
+        if (!isClosed) {
+          add(RealtimeEventReceived(const RealtimeEvent(type: '_agora.rejoined', data: {})));
+        }
+      };
+      _agora.onTokenNeeded = (willExpire) {
+        if (!isClosed) {
+          add(RealtimeEventReceived(RealtimeEvent(
+              type: '_agora.token', data: {'will_expire': willExpire})));
+        }
+      };
 
       if (token != null && channel != null) {
         // Final cancellation check before Agora join
@@ -3898,12 +4259,130 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     add(JoinRoomEvent(roomId, false, roomPassword: state.roomPassword));
   }
 
-  /// Fire-and-forget heartbeat. A failed heartbeat (e.g. network drop) is
-  /// logged instead of surfacing as an unhandled async error every 30 s.
+  /// Heartbeat. A failed heartbeat (e.g. network drop) is logged instead of
+  /// surfacing as an unhandled async error every 30 s.
+  /// live_stability: the answer is no longer ignored — if the server says the
+  /// room is closed and the host did not end it, try to recover (the server
+  /// reopens a job-closed room when the host is back in time).
   void _sendHeartbeat(String roomId) {
-    _roomApi.heartbeat(roomId).catchError((Object err) {
+    // live_stability_v2: also report RTC health (added fields; logged only).
+    _roomApi.heartbeat(roomId,
+        rtc: state.agoraJoined ? _rtcName : null,
+        publishing: state.agoraJoined ? _localMediaOk : null).then((res) {
+      final status = res['room_status'] as String?;
+      liveHealthLog('heartbeat ok (room_status=${status ?? "?"})');
+      LiveForegroundService.setHostHeartbeat(roomId); // refresh data for the isolate
+      if (status != null && status != 'live' && !isClosed &&
+          state.roomId == roomId && !_leaveInProgress) {
+        add(RealtimeEventReceived(RealtimeEvent(
+          type: '_host.room_closed',
+          data: {'reason': res['end_reason'] ?? 'heartbeat'},
+        )));
+      }
+    }).catchError((Object err) {
+      liveHealthLog('heartbeat failed: ${err.runtimeType}');
       debugPrint('[LiveRoomBloc] heartbeat failed: $err');
     });
+  }
+
+  /// live_stability: forget Agora-only tiles (leave / room switch).
+  void _clearPlaceholderTracking() {
+    _agoraRemoteUids.clear();
+    _placeholderUids.clear();
+    _identityRequested.clear();
+  }
+
+  /// Server participant list → CallParticipant (same mapping as room.state).
+  List<CallParticipant> _participantsFromServer(List raw) => raw
+      .whereType<Map>()
+      .map((m) => Map<String, dynamic>.from(m))
+      .map((p) => _withAgoraCamera(CallParticipant(
+            uid:         int.tryParse(p['agora_uid']?.toString() ?? '') ??
+                int.tryParse(p['user_id']?.toString() ?? '0') ?? 0,
+            userId:      p['user_id']?.toString() ?? '',
+            username:    p['username']  as String? ?? '',
+            avatarUrl:   p['avatar']    as String?,
+            frameUrl:    p['frame_url'] as String?,
+            isCameraOff: p['camera_off']      as bool? ?? true,
+            wsDropped:   p['ws_disconnected'] as bool? ?? false,
+          )))
+      .toList();
+
+  /// live_stability_v2: a tile disappears only when BOTH the server list lacks
+  /// the user AND Agora no longer has that uid — or when the server explicitly
+  /// said "left" / "kicked". A guest the server forgot (socket down longer
+  /// than the grace) but who still talks in Agora keeps a tile (marked
+  /// dropped); a broadcaster Agora reports with no tile at all gets one.
+  List<CallParticipant> _mergePlaceholders(List<CallParticipant> server) {
+    final out = List<CallParticipant>.from(server);
+    bool has(int uid) => out.any((p) => p.uid == uid || p.userId == '$uid');
+    for (final p in server) {
+      _placeholderUids.remove(p.uid);   // the real record is there
+      _explicitLeftUids.remove(p.uid);
+    }
+    // Tiles the server no longer lists: keep them while Agora still has them.
+    for (final p in state.callParticipants) {
+      if (has(p.uid)) continue;
+      if (!_explicitLeftUids.contains(p.uid) &&
+          _agoraRemoteUids.contains(p.uid) && _eligibleRemote(p.uid)) {
+        out.add(p.wsDropped ? p : p.copyWith(wsDropped: true));
+        _placeholderUids.add(p.uid); // Agora "offline" removes it now
+      } else {
+        _placeholderUids.remove(p.uid);
+      }
+    }
+    // Agora broadcasters with no tile at all (onUserJoined comes only once).
+    if (kShowPlaceholderForUnknownAgoraUsers) {
+      for (final uid in _agoraRemoteUids) {
+        if (has(uid) || _explicitLeftUids.contains(uid) || !_eligibleRemote(uid)) continue;
+        out.add(_placeholderFor(uid));
+        _placeholderUids.add(uid);
+        _resolveIdentity(uid);
+        liveHealthLog('placeholder tile re-created for uid=$uid (Agora has him, server list not)');
+      }
+    }
+    return out;
+  }
+
+  /// One /users/{id} request per uid per session, retried once.
+  Future<void> _resolveIdentity(int uid) async {
+    if (!_identityRequested.add(uid) || _identityCache.containsKey(uid)) return;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        final u = await _roomApi.getUserBrief('$uid');
+        final name = (u['display_name'] as String?)?.trim().isNotEmpty == true
+            ? u['display_name'] as String
+            : (u['username'] as String?);
+        _identityCache[uid] = {
+          'name':   name,
+          'avatar': u['avatar_url'] as String?,
+          'frame':  u['frame_url'] as String?,
+        };
+        if (!isClosed) {
+          add(RealtimeEventReceived(RealtimeEvent(type: '_placeholder.identity', data: {'uid': uid})));
+        }
+        return;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+    }
+  }
+
+  /// live_stability: Agora reports a broadcaster that is not me, not the host
+  /// and not in callParticipants → show a tile now (audio was heard but no
+  /// tile / no name before).
+  void _maybeAddPlaceholder(int uid, Emitter<LiveRoomState> emit) {
+    _agoraRemoteUids.add(uid);
+    _explicitLeftUids.remove(uid); // a new Agora join = a new broadcast
+    if (!kShowPlaceholderForUnknownAgoraUsers) return;
+    if (!_eligibleRemote(uid)) return;
+    if (state.callParticipants.any((p) => p.uid == uid || p.userId == '$uid')) return;
+    final placeholder = _placeholderFor(uid);
+    _placeholderUids.add(uid);
+    emit(state.copyWith(
+        callParticipants: List<CallParticipant>.from(state.callParticipants)..add(placeholder)));
+    liveHealthLog('placeholder tile for uid=$uid (not announced by server yet)');
+    _resolveIdentity(uid);
   }
 
   // ── Leave ─────────────────────────────────────────────────────────────────
@@ -3922,6 +4401,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     _heartbeatTimer = null;
     _viewerCountTimer?.cancel();
     _viewerCountTimer = null;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _clearPlaceholderTracking();
+    if (state.isHost) LiveForegroundService.clearHostHeartbeat();
+    _stopV2Timers();                 // live_stability_v2
+    _realtime.rejoinInCall = false;
 
     // Cancel event subscription IMMEDIATELY — critical for feed mode.
     // The 200ms delay was causing old bloc to still receive WS events
@@ -3940,7 +4425,9 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
       // Step 2: Call REST to mark room ended and get reward
       try {
-        final result = await _roomApi.endRoom(e.roomId);
+        // live_stability_v2: no_extend when the live was already over (server
+        // close this app could not recover) — the dialog time is not live time.
+        final result = await _roomApi.endRoom(e.roomId, noExtend: _serverClosedUnrecovered);
         final reward = result['diamond_reward'] as int? ?? 0;
         if (reward > 0) emit(state.copyWith(diamondReward: reward));
       } catch (_) {}
@@ -3981,10 +4468,16 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     }
     try {
       final room = await _roomApi.getRoom(e.roomId);
-      final status = room['status'] as String? ?? 'live';
+      // live_stability: GET /rooms/{id} returns {room: {status: …}, …}; the
+      // old code read room['status'] (always null → "live"), so the host was
+      // never told that the server had closed the room.
+      final roomMap = room['room'] is Map ? room['room'] as Map : room;
+      final status = roomMap['status'] as String? ?? 'live';
       if (status == 'ended') {
-        debugPrint('[LiveRoomBloc] Room confirmed ended by server — showing dialog');
-        emit(state.copyWith(streamEnded: true));
+        debugPrint('[LiveRoomBloc] Room confirmed ended by server — trying to recover');
+        add(RealtimeEventReceived(RealtimeEvent(
+          type: '_host.room_closed', data: {'reason': roomMap['end_reason'] ?? 'verify'},
+        )));
       } else {
         debugPrint('[LiveRoomBloc] Room still live after resume ✓');
       }
@@ -3995,6 +4488,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       // accepting call requests if the network hiccuped briefly
       if (err.response?.statusCode == 404) {
         debugPrint('[LiveRoomBloc] Room 404 — confirming stream ended');
+        _serverClosedUnrecovered = true; // live_stability_v2
         emit(state.copyWith(streamEnded: true));
       } else {
         debugPrint('[LiveRoomBloc] Room verify failed transiently ($err) — ignoring, room still live');
@@ -4013,6 +4507,20 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   void _onAgoraJoined(AgoraJoinedEvent e, Emitter<LiveRoomState> emit) {
     _joinWatchdog?.cancel();
     _joinWatchdog = null;
+    // live_stability_v2: Android 14+ — start/upgrade the foreground service
+    // with the mic/camera types now that the permissions are granted.
+    LiveForegroundService.ensureMediaTypes();
+    if (_rtcRejoining) {
+      // A recovery re-join of the SAME room: keep the user's mute / camera
+      // choice and publish again (do not reset to "unmuted").
+      _rtcRejoining = false;
+      liveHealthLog('rtc re-join done → re-publish with the user\'s choice');
+      emit(state.copyWith(agoraJoined: true, joinFailed: false, rtcReconnecting: false));
+      // Host: joinChannel already publishes as broadcaster. Guest / seat:
+      // the re-join is as audience → publish again.
+      _reapplyMedia('rtc re-join', rePublish: !state.isHost);
+      return;
+    }
     emit(state.copyWith(agoraJoined: true, isMuted: false, joinFailed: false));
     // FIX: the mute flag of the PREVIOUS room was kept → host's mic silent
     // while the button showed "Mute". Every room starts un-muted.
@@ -4066,6 +4574,8 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     if (state.roomType == RoomType.video) {
       if (e.uid == state.hostUid) {
         emit(state.copyWith(remoteHostUid: e.uid, remoteHostCameraOff: false));
+      } else {
+        _maybeAddPlaceholder(e.uid, emit); // live_stability
       }
       // Note: camera state is updated via _onRemoteVideoMuted when Agora
       // reports whether the remote user is publishing video or not.
@@ -4077,6 +4587,14 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   }
 
   void _onRemoteLeft(AgoraRemoteUserLeftEvent e, Emitter<LiveRoomState> emit) {
+    // live_stability: Agora says this uid is gone. Drop its tile if it was only
+    // a placeholder (the server never confirmed it) — no ghost tiles.
+    _agoraRemoteUids.remove(e.uid);
+    _explicitLeftUids.remove(e.uid); // live_stability_v2
+    if (_placeholderUids.remove(e.uid)) {
+      emit(state.copyWith(
+          callParticipants: state.callParticipants.where((p) => p.uid != e.uid).toList()));
+    }
     if (state.screenShareUid == e.uid) {
       emit(state.copyWith(clearScreenShare: true));
       return;
@@ -4133,6 +4651,13 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     switch (ev.type) {
       case 'chat.message':
       // room_id filter already applied above
+        // live_stability_v2: msg_id (added by the new server) → remember the
+        // newest id for the reconnect gap, and never show a message twice.
+        final chatMsgId = ev.data['msg_id'] as int?;
+        if (chatMsgId != null) {
+          if (_seenChatIds.contains(chatMsgId)) break;
+          _rememberChatId(chatMsgId);
+        }
         final incoming = ChatMessage.fromJson(ev.data);
         final existing = List<ChatMessage>.from(state.chatMessages);
         existing.add(incoming);
@@ -4670,9 +5195,24 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           frameUrl:    ev.data['frame_url']  as String?,
           isCameraOff: true,
         ));
+        _explicitLeftUids.remove(newParticipant.uid); // live_stability_v2
         final participants = List<CallParticipant>.from(state.callParticipants);
-        if (!participants.any((p) => p.userId == newParticipant.userId)) {
+        // live_stability: replace an Agora-only placeholder with the real record
+        // (same user id = same Agora uid) instead of keeping the nameless tile.
+        final phIndex = participants.indexWhere((p) =>
+            (p.userId == newParticipant.userId || p.uid == newParticipant.uid) &&
+            _placeholderUids.contains(p.uid));
+        if (phIndex != -1) {
+          _placeholderUids.remove(participants[phIndex].uid);
+          participants[phIndex] = newParticipant;
+        } else if (!participants.any((p) => p.userId == newParticipant.userId)) {
           participants.add(newParticipant);
+        } else {
+          // Re-announce after a reconnect: refresh name/avatar, clear "dropped".
+          final i = participants.indexWhere((p) => p.userId == newParticipant.userId);
+          if (participants[i].wsDropped || participants[i].username.isEmpty) {
+            participants[i] = newParticipant;
+          }
         }
         emit(state.copyWith(callParticipants: participants));
 
@@ -4688,6 +5228,26 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       case 'call.left':
       case 'call.kicked':
         final leftUserId   = ev.data['user_id'].toString();
+        // live_stability_v2: reason ws_closed / ws_timeout (added by the new
+        // server) = only the guest's SOCKET is gone; he may still talk in
+        // Agora. Keep the tile (marked dropped) while Agora still has him.
+        final leftUid  = int.tryParse(leftUserId) ?? -1;
+        final softLeft = ev.type == 'call.left' &&
+            (ev.data['reason'] == 'ws_closed' || ev.data['reason'] == 'ws_timeout');
+        if (softLeft && leftUserId == state.currentUserId) {
+          break; // my own socket was the one down; the guest check handles it
+        }
+        if (softLeft && _agoraRemoteUids.contains(leftUid) && _eligibleRemote(leftUid)) {
+          liveHealthLog('call.left (${ev.data['reason']}) for uid=$leftUid — Agora still has him, tile kept');
+          _placeholderUids.add(leftUid);
+          emit(state.copyWith(
+            callParticipants: state.callParticipants
+                .map((p) => p.userId == leftUserId ? p.copyWith(wsDropped: true) : p)
+                .toList(),
+          ));
+          break;
+        }
+        if (!softLeft) _explicitLeftUids.add(leftUid);
         final updatedParts = state.callParticipants
             .where((p) => p.userId != leftUserId).toList();
         final meShouldLeave = leftUserId == state.currentUserId;
@@ -4886,7 +5446,343 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           debugPrint('[LiveRoomBloc] room.ended suppressed — host is in background (transient WS drop)');
           break;
         }
+        // live_stability: the server closed the host's room (job) while the
+        // host is still here → try to recover first instead of ending at once.
+        if (state.isHost && !_leaveInProgress) {
+          add(RealtimeEventReceived(RealtimeEvent(
+            type: '_host.room_closed', data: {'reason': ev.data['end_reason'] ?? 'room.ended'},
+          )));
+          break;
+        }
+        // live_stability_v2: a JOB closed the room (host connection lost), not
+        // the host's own End live → wait for the host instead of leaving now.
+        // (The host's End live sends room.ended WITHOUT end_reason → leave.)
+        if (_isJobClose(ev.data['end_reason'])) {
+          _startWaitForHost(emit, 'room.ended ${ev.data['end_reason']}');
+          break;
+        }
         emit(state.copyWith(streamEnded: true));
+
+      // ── live_stability ────────────────────────────────────────────────────
+      case 'room.removed':
+        // Sent by the server jobs to everyone when a room closes (room_id of
+        // other rooms is already filtered out above).
+        if (ev.data['room_id'] != state.roomId || state.streamEnded) break;
+        if (state.isHost) {
+          if (!_isHostInBackground && !_leaveInProgress) {
+            add(RealtimeEventReceived(RealtimeEvent(
+              type: '_host.room_closed', data: {'reason': 'room.removed'},
+            )));
+          }
+        } else {
+          // live_stability_v2: only the jobs send room.removed → wait for host.
+          _startWaitForHost(emit, 'room.removed');
+        }
+
+      case 'room.reopened':
+        liveHealthLog('room reopened by server');
+        if (!state.isHost && state.waitingForHost) {
+          // live_stability_v2: the SAME live continues → back into the room.
+          _waitHostTimer?.cancel();
+          _waitHostTimer = null;
+          liveHealthLog('viewer: host is back → re-join and re-sync');
+          _realtime.joinRoom(state.roomId);
+          _postConnectSync?.cancel();
+          _postConnectSync = Timer(LiveConstants.syncAfterConnect, () {
+            if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_post_connect.sync', data: {})));
+          });
+        }
+        emit(state.copyWith(hostReconnecting: false, liveRecovering: false, waitingForHost: false));
+
+      case 'connected':
+        if (_roomJoinSent && !_leaveInProgress) {
+          // RealtimeService already re-sent room.join (→ room.state replaces the
+          // participant list). live_stability_v2: ONE room.sync a moment later
+          // (after the join reached the server) with the chat gap request —
+          // sending it at once made the server answer in_room=false and the
+          // app joined a second time.
+          liveHealthLog('socket back → re-sync room ${state.roomId} in ${LiveConstants.syncAfterConnect.inMilliseconds} ms');
+          _postConnectSync?.cancel();
+          _postConnectSync = Timer(LiveConstants.syncAfterConnect, () {
+            if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_post_connect.sync', data: {})));
+          });
+          if (state.wsReconnecting) emit(state.copyWith(wsReconnecting: false));
+          // Host still in the background (or back) → tell the new socket.
+          if (state.isHost && _appPaused) {
+            _realtime.send({'type': 'host.away', 'room_id': state.roomId, 'reason': 'background'});
+            _awaySent = true;
+          } else if (state.isHost && _awaySent) {
+            _realtime.send({'type': 'host.back', 'room_id': state.roomId});
+            _awaySent = false;
+          }
+        }
+
+      // ── live_stability_v2 ─────────────────────────────────────────────────
+      case '_post_connect.sync':
+        _postConnectSync = null;
+        if (!_roomJoinSent || _leaveInProgress || state.roomId.isEmpty) break;
+        _realtime.sendRoomSync(state.roomId,
+            sinceMsgId: _chatBaselineSet ? _lastChatMsgId : null);
+
+      case '_wait_host.timeout':
+        _waitHostTimer = null;
+        if (!state.waitingForHost || state.streamEnded) break;
+        liveHealthLog('viewer: host did not come back → leaving');
+        emit(state.copyWith(waitingForHost: false, streamEnded: true));
+
+      case 'host.away':
+        if (!state.isHost && !state.hostAway) {
+          liveHealthLog('host is away (background)');
+          emit(state.copyWith(hostAway: true));
+        }
+
+      case 'host.back':
+        if (!state.isHost && state.hostAway) {
+          liveHealthLog('host is back');
+          emit(state.copyWith(hostAway: false));
+        }
+
+      case 'call.rejoin_refused':
+        _leaveCallLocally('server refused the call re-join', emit);
+
+      case '_guest.missing_check':
+        if (!state.isMeInCall || _guestInServerList || state.streamEnded) break;
+        if (!_guestReannounced) {
+          _guestReannounced = true;
+          liveHealthLog('guest: not in the server call list → re-announce');
+          _realtime.joinRoom(state.roomId); // carries in_call=true
+          _guestMissingTimer ??= Timer(LiveConstants.guestMissingLeave, () {
+            _guestMissingTimer = null;
+            if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_guest.missing_check', data: {})));
+          });
+        } else {
+          _leaveCallLocally('still not in the server call list', emit);
+        }
+
+      case '_app.lifecycle':
+        final life = ev.data['state'] as String? ?? '';
+        liveHealthLog('lifecycle → $life (host=${state.isHost} inCall=${state.isMeInCall})');
+        if (life == 'paused') {
+          _appPaused = true;
+          if (state.isHost && _roomJoinSent && !state.streamEnded) {
+            _realtime.send({'type': 'host.away', 'room_id': state.roomId, 'reason': 'background'});
+            _awaySent = true;
+          }
+        } else if (life == 'resumed') {
+          _appPaused = false;
+          if (state.isHost && _awaySent) {
+            _realtime.send({'type': 'host.back', 'room_id': state.roomId});
+            _awaySent = false;
+          }
+          // Mic / camera back to the user's choice after a call or another app.
+          Future<void>.delayed(const Duration(milliseconds: 800), () {
+            if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_media.reapply', data: {'why': 'resume'})));
+          });
+        }
+
+      case '_media.reapply':
+        await _reapplyMedia(ev.data['why'] as String? ?? 'request');
+
+      case '_media.step':
+        _mediaRecoveryTimer = null;
+        if (!_shouldPublish || state.streamEnded || _localMediaOk) {
+          _mediaRecoveryStep = 0;
+          break;
+        }
+        final step = _mediaRecoveryStep++;
+        liveHealthLog('media recovery step ${step + 1}');
+        if (step == 0) {
+          await _reapplyMedia('recovery step 1');
+        } else if (step == 1) {
+          await _reapplyMedia('recovery step 2', rePublish: !state.isHost);
+        } else if (_micInterrupted) {
+          // A phone / WhatsApp call still holds the mic: a channel re-join
+          // cannot help and would blink the stream for viewers. Resume and
+          // the "mic back" event re-apply it.
+          liveHealthLog('mic still interrupted by a call → no re-join, waiting');
+        } else {
+          await _rejoinRtc('media capture did not recover', emit);
+        }
+        if (_mediaRecoveryStep < LiveConstants.mediaRecoverySteps.length && !isClosed) {
+          _mediaRecoveryTimer = Timer(LiveConstants.mediaRecoverySteps[_mediaRecoveryStep], () {
+            if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_media.step', data: {})));
+          });
+        } else {
+          _mediaRecoveryStep = 0;
+        }
+
+      case '_agora.audio':
+        final aState  = ev.data['state'] as LocalAudioStreamState?;
+        final aReason = ev.data['reason'] as LocalAudioStreamReason?;
+        if (aState == LocalAudioStreamState.localAudioStreamStateRecording ||
+            aState == LocalAudioStreamState.localAudioStreamStateEncoding) {
+          if (_micInterrupted) {
+            liveHealthLog('mic is back after the interruption (call ended)');
+            _micInterrupted = false;
+            await _reapplyMedia('call ended'); // the user's mute choice again
+          }
+          break; // capture is fine
+        }
+        _micInterrupted = aReason == LocalAudioStreamReason.localAudioStreamReasonInterrupted;
+        final audioBroken = aState == LocalAudioStreamState.localAudioStreamStateFailed ||
+            (aState == LocalAudioStreamState.localAudioStreamStateStopped &&
+                aReason != null && aReason != LocalAudioStreamReason.localAudioStreamReasonOk);
+        if (audioBroken && _shouldPublish && _wantMicOn && state.agoraJoined) {
+          _startMediaRecovery('mic ${aState?.name} ${aReason?.name}');
+        }
+
+      case '_agora.video':
+        final vState = ev.data['state'] as LocalVideoStreamState?;
+        if (vState == LocalVideoStreamState.localVideoStreamStateFailed &&
+            _wantCameraOn && state.agoraJoined) {
+          _startMediaRecovery('camera failed');
+        }
+
+      case '_agora.rejoined':
+        liveHealthLog('agora rejoined after network loss → re-apply media');
+        if (state.rtcReconnecting) emit(state.copyWith(rtcReconnecting: false));
+        await _reapplyMedia('agora rejoined');
+
+      case '_agora.token':
+        await _renewRtcToken(ev.data['will_expire'] == true, emit);
+
+      case '_agora.conn':
+        final cState  = ev.data['state'] as ConnectionStateType?;
+        final cReason = ev.data['reason'] as ConnectionChangedReasonType?;
+        liveHealthLog('agora connection ${cState?.name} (${cReason?.name})');
+        if (!state.agoraJoined || state.streamEnded) break;
+        if (cState == ConnectionStateType.connectionStateConnected) {
+          _rtcBadTimer?.cancel();
+          _rtcBadTimer = null;
+          _rtcRejoinCount = 0;
+          if (state.rtcReconnecting) emit(state.copyWith(rtcReconnecting: false));
+        } else if (cState == ConnectionStateType.connectionStateReconnecting ||
+            cState == ConnectionStateType.connectionStateConnecting) {
+          if (!state.rtcReconnecting) emit(state.copyWith(rtcReconnecting: true));
+          // Agora retries by itself; if it is still not back in time, re-join.
+          _rtcBadTimer ??= Timer(LiveConstants.rtcBadRejoin, () {
+            _rtcBadTimer = null;
+            if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_rtc.bad_check', data: {'why': 'rtc reconnecting too long'})));
+          });
+        } else if (cState == ConnectionStateType.connectionStateFailed) {
+          if (cReason == ConnectionChangedReasonType.connectionChangedBannedByServer) break;
+          await _rejoinRtc('agora failed (${cReason?.name})', emit);
+        }
+
+      case '_rtc.bad_check':
+        _rtcBadTimer = null;
+        if (state.streamEnded || _leaveInProgress || !state.agoraJoined) break;
+        if (_agora.connectionState != ConnectionStateType.connectionStateConnected) {
+          await _rejoinRtc(ev.data['why'] as String? ?? 'rtc bad', emit);
+        }
+
+      case 'disconnected':
+        if (_roomJoinSent && !_leaveInProgress && !state.wsReconnecting) {
+          liveHealthLog('socket lost in room ${state.roomId} → reconnecting');
+          emit(state.copyWith(wsReconnecting: true));
+        }
+
+      case '_sync.tick':
+        if (!_roomJoinSent || _leaveInProgress || state.roomId.isEmpty) break;
+        if (_realtime.isConnected) {
+          _realtime.sendRoomSync(state.roomId);
+        } else if (!state.wsReconnecting) {
+          emit(state.copyWith(wsReconnecting: true));
+        }
+
+      case 'room.sync':
+        if (ev.data['room_id'] != state.roomId) break;
+        if (state.wsReconnecting) emit(state.copyWith(wsReconnecting: false));
+        final syncStatus = ev.data['status'] as String? ?? 'live';
+        if (syncStatus != 'live') {
+          liveHealthLog('room.sync says room is $syncStatus');
+          if (state.isHost) {
+            if (!_isHostInBackground && !_leaveInProgress) {
+              add(RealtimeEventReceived(RealtimeEvent(
+                type: '_host.room_closed', data: {'reason': ev.data['end_reason'] ?? 'sync'},
+              )));
+            }
+          } else if (state.waitingForHost) {
+            // live_stability_v2: already waiting for the host — keep waiting.
+          } else if (_isJobClose(ev.data['end_reason'])) {
+            _startWaitForHost(emit, 'room.sync ${ev.data['end_reason']}');
+          } else if (!state.streamEnded) {
+            emit(state.copyWith(hostReconnecting: false, streamEnded: true));
+          }
+          break;
+        }
+        if (ev.data['in_room'] == false && _roomJoinSent) {
+          liveHealthLog('room.sync: this socket is not in the room on the server → re-join');
+          _realtime.joinRoom(state.roomId);
+        }
+        // live_stability_v2: throttled answer (new server) carries no state.
+        if (ev.data['throttled'] == true) break;
+        if (state.waitingForHost) {
+          // The room is live again (reopen event lost) → stop waiting.
+          _waitHostTimer?.cancel();
+          _waitHostTimer = null;
+          emit(state.copyWith(waitingForHost: false));
+        }
+        final syncAway = ev.data['host_away'];
+        if (!state.isHost && syncAway is bool && syncAway != state.hostAway) {
+          emit(state.copyWith(hostAway: syncAway));
+        }
+        final missed = ev.data['missed_chat'] as List?;
+        if (missed != null) _appendMissedChat(missed, emit);
+        final syncRaw = ev.data['call_participants'] as List?;
+        if (syncRaw != null) _checkGuestInList(syncRaw);
+        if (syncRaw != null && state.roomType == RoomType.video) {
+          final merged = _mergePlaceholders(_participantsFromServer(syncRaw));
+          // Only emit when something really changed → no tile flicker.
+          if (!listEquals(merged, state.callParticipants)) {
+            liveHealthLog('room.sync fixed call participants (${state.callParticipants.length} → ${merged.length})');
+            emit(state.copyWith(callParticipants: merged));
+          }
+        }
+
+      case '_placeholder.identity':
+        final pUid = ev.data['uid'] as int? ?? 0;
+        final id   = _identityCache[pUid];
+        if (id == null || !_placeholderUids.contains(pUid)) break;
+        emit(state.copyWith(
+          callParticipants: state.callParticipants.map((p) => p.uid == pUid
+              ? CallParticipant(
+                  uid: p.uid, userId: p.userId,
+                  username: id['name'] ?? p.username,
+                  avatarUrl: id['avatar'] ?? p.avatarUrl,
+                  frameUrl: id['frame'] ?? p.frameUrl,
+                  isMuted: p.isMuted, isCameraOff: p.isCameraOff, wsDropped: p.wsDropped)
+              : p).toList(),
+        ));
+
+      case '_host.room_closed':
+        // The server says the host's room is closed, but the host did not end
+        // it. Ask the server again with a heartbeat (it reopens a job-closed
+        // room when the host is back in time). Never keep streaming into a
+        // closed room: if it cannot be recovered, end cleanly.
+        if (!state.isHost || _leaveInProgress || _recoveringLive || state.streamEnded) break;
+        _recoveringLive = true;
+        liveHealthLog('room closed by server (${ev.data['reason']}) → trying to recover');
+        emit(state.copyWith(liveRecovering: true));
+        var recovered = false;
+        for (var attempt = 0; attempt < 3 && !recovered && !isClosed && !_leaveInProgress; attempt++) {
+          try {
+            final hb = await _roomApi.heartbeat(state.roomId);
+            recovered = hb['room_status'] == 'live';
+          } catch (_) {}
+          if (!recovered) await Future<void>.delayed(const Duration(seconds: 3));
+        }
+        _recoveringLive = false;
+        if (isClosed || _leaveInProgress) break;
+        if (recovered) {
+          liveHealthLog('live recovered — same room reopened');
+          _realtime.joinRoom(state.roomId); // back into the WS room (Agora never stopped)
+          emit(state.copyWith(liveRecovering: false));
+        } else {
+          liveHealthLog('live could not be recovered → closing the live screen');
+          _serverClosedUnrecovered = true; // live_stability_v2 → endRoom(no_extend)
+          emit(state.copyWith(liveRecovering: false, streamEnded: true));
+        }
 
       case 'mod.kicked':
       case 'banned':
@@ -4906,6 +5802,18 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         }
         final vc      = ev.data['viewer_count'] as int?;
         final rawChat = ev.data['recent_chat']  as List?;
+        // live_stability_v2: first room.state of this visit → newest chat id
+        // is the starting point (no history for a fresh joiner); later
+        // room.state (re-join) must NOT move it, or the gap would be skipped.
+        final stateLastMsg = ev.data['last_msg_id'];
+        if (!_chatBaselineSet && stateLastMsg is int) {
+          _chatBaselineSet = true;
+          if (stateLastMsg > _lastChatMsgId) _lastChatMsgId = stateLastMsg;
+        }
+        final stateAway = ev.data['host_away'];
+        if (!state.isHost && stateAway is bool && stateAway != state.hostAway) {
+          emit(state.copyWith(hostAway: stateAway));
+        }
 
         // seats can arrive as Map (old WS format: {index: jsonString})
         // OR as Map of parsed objects (new WS format: {index: {user_id:...}})
@@ -4938,19 +5846,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         List<CallParticipant> callParticipants = state.callParticipants;
         // if (rawCallParticipants != null && rawCallParticipants.isNotEmpty) {
         if (rawCallParticipants != null) {
-          callParticipants = rawCallParticipants
-              .whereType<Map<String, dynamic>>()
-              .map((p) => _withAgoraCamera(CallParticipant(
-            uid:         int.tryParse(p['agora_uid']?.toString() ?? '') ??
-                int.tryParse(p['user_id']?.toString() ?? '0') ?? 0,
-            userId:      p['user_id']?.toString() ?? '',
-            username:    p['username']  as String? ?? '',
-            avatarUrl:   p['avatar']    as String?,
-            frameUrl:    p['frame_url']  as String?,
-            isCameraOff: p['camera_off']      as bool? ?? true,
-            wsDropped:   p['ws_disconnected'] as bool? ?? false,
-          )))
-              .toList();
+          // live_stability: same mapping as before, plus keep Agora-only
+          // placeholders the server does not list (yet). Applied as a full
+          // replace, so a re-join after reconnect never duplicates tiles.
+          callParticipants = _mergePlaceholders(_participantsFromServer(rawCallParticipants));
+          liveHealthLog('room.state applied (${callParticipants.length} call participants)');
+          _checkGuestInList(rawCallParticipants); // live_stability_v2
 
           // If getRoom hasn't completed yet (state.currentUserId empty),
           // cache for later so they aren't lost when getRoom emits
@@ -5446,6 +6347,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     _viewerCountTimer?.cancel();
     _joinWatchdog?.cancel();
     _eventSub?.cancel();
+    // live_stability_v2: no timer may outlive the bloc (sync timer was missing
+    // here), and the isolate must stop heartbeating for a room nobody shows.
+    _syncTimer?.cancel();
+    _stopV2Timers();
+    if (state.isHost) LiveForegroundService.clearHostHeartbeat();
+    _realtime.rejoinInCall = false;
     // Full engine release only on bloc close (app exiting or user logout)
     // Normal room transitions use dispose() which only leaves the channel
     // await _agora.release();

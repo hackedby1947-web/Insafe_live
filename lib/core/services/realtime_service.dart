@@ -1,18 +1,41 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../constants/api_constants.dart';
+import '../constants/live_constants.dart';
 import '../models/realtime_event.dart';
 
+/// [LIVE-HEALTH] debug log (debug builds only; never tokens or personal data).
+void liveHealthLog(String msg) {
+  if (kDebugMode) debugPrint('[LIVE-HEALTH] $msg');
+}
+
 class RealtimeService {
-  static const _pingInterval   = Duration(seconds: 3); // aggressive ping to keep WS alive
-  static const _reconnectDelay = Duration(seconds: 3);
+  // The 3 s ping is kept on purpose: the server delivers queued broadcasts and
+  // direct messages on each ping tick, so a slower ping would delay chat/DMs.
+  static const _pingInterval   = LiveConstants.wsPingInterval; // aggressive ping to keep WS alive
   static const _maxRetries     = 10;
   static const _connectTimeout = Duration(seconds: 10);
+  // live_stability: no message (pong or anything) for this long = the socket is
+  // dead even if it still looks open (half-open TCP after a network switch,
+  // screen off, OEM background network block). Then reconnect.
+  static const _deadAfter      = LiveConstants.wsDeadAfter;
+
+  // live_stability_v2: one room.join per room per socket (see joinRoom), and
+  // the "I am a call guest" flag sent with every re-join.
+  int       _socketGen   = 0;
+  int       _joinGen     = -1;
+  String?   _joinRoomId;
+  DateTime? _joinAt;
+  /// Set by the live room while this user is a call guest: a re-join then
+  /// carries in_call=true so the server can restore the guest's call place.
+  bool rejoinInCall = false;
 
   final FlutterSecureStorage _storage;
 
@@ -20,6 +43,9 @@ class RealtimeService {
   StreamSubscription<dynamic>? _sub;
   Timer? _pingTimer;
   Timer? _reconnectTimer;
+  StreamSubscription<List<ConnectivityResult>>? _netSub;
+  DateTime _lastServerMessageAt = DateTime.now();
+  final _rand = math.Random();
 
   final _controller = StreamController<RealtimeEvent>.broadcast();
 
@@ -30,10 +56,21 @@ class RealtimeService {
   String? _currentRoomId;
 
   RealtimeService({required FlutterSecureStorage storage})
-      : _storage = storage;
+      : _storage = storage {
+    // live_stability: reconnect right away when the network comes back or
+    // changes (Wi-Fi ↔ mobile data) instead of waiting for a timeout.
+    try {
+      _netSub = Connectivity().onConnectivityChanged.listen((results) {
+        final online = results.any((r) => r != ConnectivityResult.none);
+        liveHealthLog('network changed → ${results.map((r) => r.name).join(",")}');
+        if (online && !_intentionalDisconnect) forceReconnect();
+      });
+    } catch (_) {}
+  }
 
   Stream<RealtimeEvent> get events      => _controller.stream;
   bool                  get isConnected => _isConnected;
+  String?               get currentRoomId => _currentRoomId;
 
   // ── Connect ────────────────────────────────────────────────────────────────
 
@@ -70,6 +107,9 @@ class RealtimeService {
 
       _isConnected = true;
       _retryCount  = 0;
+      _socketGen++; // live_stability_v2: new socket → a re-join is allowed again
+      _lastServerMessageAt = DateTime.now();
+      liveHealthLog('socket connected (room=${_currentRoomId ?? "-"})');
 
       _sub = _channel!.stream.listen(
         _onMessage,
@@ -89,7 +129,8 @@ class RealtimeService {
         await Future.delayed(const Duration(milliseconds: 300));
         if (_isConnected) {
           debugPrint('[WS] Auto-rejoining room $_currentRoomId after reconnect');
-          _sendRaw({'type': 'room.join', 'room_id': _currentRoomId});
+          liveHealthLog('room re-join after reconnect → $_currentRoomId');
+          _sendJoin(_currentRoomId!);
         }
       }
 
@@ -115,16 +156,20 @@ class RealtimeService {
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
 
-    // If already connected, verify with a ping — if no pong, reconnect
+    // If already connected, verify with a ping — if no pong, reconnect.
+    // live_stability: the old check only looked at _isConnected, which stays
+    // true on a half-open socket. Now a real answer from the server is needed.
     if (_isConnected && _channel != null) {
       try {
+        final sentAt = DateTime.now();
         _sendRaw({'type': 'ping'});
         // Give it 3 seconds to respond, if not then reconnect
-        await Future.delayed(const Duration(seconds: 3));
-        if (_isConnected) {
+        await Future.delayed(LiveConstants.wsPongCheck);
+        if (_isConnected && _lastServerMessageAt.isAfter(sentAt)) {
           debugPrint('[WS] forceReconnect — still connected, skipping');
           return;
         }
+        liveHealthLog('resume/network check: no pong in 3 s → reconnect');
       } catch (_) {}
     }
 
@@ -155,7 +200,42 @@ class RealtimeService {
 
   void joinRoom(String roomId) {
     _currentRoomId = roomId;
-    _send({'type': 'room.join', 'room_id': roomId});
+    // live_stability_v2: after a reconnect the auto re-join and the room's own
+    // re-join used to both go out (2 joins, 2 room.state). Same room + same
+    // socket within LiveConstants.joinDedupe → only the first is sent.
+    if (_joinRoomId == roomId && _joinGen == _socketGen && _joinAt != null &&
+        DateTime.now().difference(_joinAt!) < LiveConstants.joinDedupe) {
+      liveHealthLog('duplicate room.join dropped ($roomId)');
+      return;
+    }
+    if (!_isConnected || _channel == null) {
+      debugPrint('[WS] DROP (disconnected): room.join');
+      return;
+    }
+    _sendJoin(roomId);
+  }
+
+  /// live_stability_v2: the one place a room.join is sent (adds in_call for a
+  /// call guest — an added field old servers ignore).
+  void _sendJoin(String roomId) {
+    _joinRoomId = roomId;
+    _joinGen    = _socketGen;
+    _joinAt     = DateTime.now();
+    _sendRaw({
+      'type': 'room.join',
+      'room_id': roomId,
+      if (rejoinInCall) 'in_call': true,
+    });
+  }
+
+  /// live_stability_v2: room.sync request; [sinceMsgId] asks for the chat
+  /// messages missed while the socket was down (added field).
+  void sendRoomSync(String roomId, {int? sinceMsgId}) {
+    _send({
+      'type': 'room.sync',
+      'room_id': roomId,
+      if (sinceMsgId != null) 'since_msg_id': sinceMsgId,
+    });
   }
 
   /// Clears the current room — call when leaving a room screen
@@ -169,6 +249,7 @@ class RealtimeService {
   void leaveRoom(String roomId) {
     _send({'type': 'room.leave', 'room_id': roomId});
     if (_currentRoomId == roomId) _currentRoomId = null;
+    if (_joinRoomId == roomId) _joinRoomId = null; // live_stability_v2: next join is real
   }
 
   // ── Chat ───────────────────────────────────────────────────────────────────
@@ -330,6 +411,7 @@ class RealtimeService {
   // ── Private ────────────────────────────────────────────────────────────────
 
   void _onMessage(dynamic raw) {
+    _lastServerMessageAt = DateTime.now(); // any message proves the socket is alive
     try {
       final data = jsonDecode(raw as String) as Map<String, dynamic>;
       final type = data['type'] as String? ?? 'unknown';
@@ -368,6 +450,7 @@ class RealtimeService {
   void _onDone() {
     if (_cleaning) return; // ignore close triggered by our own _cleanUp
     debugPrint('[WS] Connection closed by server');
+    liveHealthLog('socket closed (room=${_currentRoomId ?? "-"})');
     _isConnected = false;
     _emit(RealtimeEvent.disconnected());
     if (!_intentionalDisconnect) _scheduleReconnect();
@@ -386,25 +469,33 @@ class RealtimeService {
 
     _retryCount++;
 
-    // In a room: fast first retry (500ms) to reconnect before grace period,
-    // then cap at 5s to keep retrying indefinitely
-    // Not in room: normal exponential backoff up to maxRetries
-    final Duration delay;
-    if (inRoom) {
-      delay = _retryCount == 1
-          ? const Duration(milliseconds: 500)
-          : Duration(seconds: (_retryCount * 2).clamp(2, 5));
-    } else {
-      delay = _reconnectDelay * _retryCount;
-    }
+    // live_stability: exponential backoff with jitter — 1 s, 2 s, 4 s, 8 s,
+    // then 15 s max (+0–0.5 s jitter so many phones don't reconnect in the same
+    // millisecond after a server restart). Reset to 1 s after a successful
+    // connect. In a room it never gives up; outside a room it stops after
+    // _maxRetries (as before).
+    const steps = LiveConstants.wsBackoffSeconds;
+    final base  = steps[math.min(_retryCount - 1, steps.length - 1)];
+    final delay = Duration(milliseconds: base * 1000 + _rand.nextInt(500));
 
     debugPrint('[WS] Retry $_retryCount in ${delay.inMilliseconds}ms (inRoom=$inRoom)');
+    liveHealthLog('reconnect #$_retryCount in ${delay.inMilliseconds} ms (inRoom=$inRoom)');
+    _reconnectTimer?.cancel();
     _reconnectTimer = Timer(delay, connect);
   }
 
   void _startPing() {
     _pingTimer?.cancel();
     _pingTimer = Timer.periodic(_pingInterval, (_) {
+      if (_isConnected &&
+          DateTime.now().difference(_lastServerMessageAt) > _deadAfter) {
+        // live_stability: pings go out but nothing comes back → dead socket.
+        liveHealthLog('ping timeout (${_deadAfter.inSeconds}s without pong) → reconnect');
+        _isConnected = false;
+        _emit(RealtimeEvent.disconnected());
+        connect(); // closes the dead socket first (_cleanUp), then reconnects
+        return;
+      }
       if (_isConnected) {
         _sendRaw({'type': 'ping'});
       } else {
@@ -460,6 +551,7 @@ class RealtimeService {
   }
 
   void dispose() {
+    _netSub?.cancel();
     disconnect();
     _controller.close();
   }

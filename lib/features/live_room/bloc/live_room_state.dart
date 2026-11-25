@@ -163,6 +163,11 @@ class LiveRoomState {
   final int  diamondReward;
   final bool streamEnded;
   final bool   hostReconnecting;    // host lost WS, grace period active
+  final bool   wsReconnecting;      // live_stability: MY socket is down, reconnecting
+  final bool   liveRecovering;      // live_stability: host — server closed the room, trying to recover
+  final bool   hostAway;            // live_stability_v2: viewer — host app is in the background
+  final bool   waitingForHost;      // live_stability_v2: viewer — server closed the room, waiting for reopen
+  final bool   rtcReconnecting;     // live_stability_v2: MY Agora connection is being recovered
   final String? hostFrameUrl;        // host's SVGA frame — visible to late joiners
   final String? roomAdminId;           // user_id of assigned room admin (null if none)
   final bool    isPasswordProtected;   // private room
@@ -247,6 +252,11 @@ class LiveRoomState {
     this.diamondReward = 0,
     this.streamEnded         = false,
     this.hostReconnecting    = false,
+    this.wsReconnecting      = false,
+    this.liveRecovering      = false,
+    this.hostAway            = false,
+    this.waitingForHost      = false,
+    this.rtcReconnecting     = false,
     this.hostFrameUrl,
     this.roomAdminId,
     this.isPasswordProtected = false,
@@ -342,6 +352,11 @@ class LiveRoomState {
     int?                   diamondReward,
     bool?                  streamEnded,
     bool?                  hostReconnecting,
+    bool?                  wsReconnecting,
+    bool?                  liveRecovering,
+    bool?                  hostAway,
+    bool?                  waitingForHost,
+    bool?                  rtcReconnecting,
     String?                hostFrameUrl,
     String?                roomAdminId,
     bool?                  isPasswordProtected,
@@ -360,6 +375,11 @@ class LiveRoomState {
         diamondReward:      diamondReward      ?? this.diamondReward,
         streamEnded:        streamEnded        ?? this.streamEnded,
         hostReconnecting:   hostReconnecting   ?? this.hostReconnecting,
+        wsReconnecting:     wsReconnecting     ?? this.wsReconnecting,
+        liveRecovering:     liveRecovering     ?? this.liveRecovering,
+        hostAway:           hostAway           ?? this.hostAway,
+        waitingForHost:     waitingForHost     ?? this.waitingForHost,
+        rtcReconnecting:    rtcReconnecting    ?? this.rtcReconnecting,
         hostFrameUrl:       hostFrameUrl       ?? this.hostFrameUrl,
         roomAdminId:        roomAdminId        ?? this.roomAdminId,
         isPasswordProtected: isPasswordProtected ?? this.isPasswordProtected,

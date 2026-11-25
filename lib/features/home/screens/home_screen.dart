@@ -1139,7 +1139,16 @@ class _CatTile extends StatelessWidget {
                   decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(size * 0.14)),
                   child: Icon(Icons.play_arrow_rounded, color: cat.colors.last, size: size * 0.42),
                 )
-              : Icon(cat.icon, color: Colors.white, size: size * 0.5),
+              : cat.filter == '_shopping'
+                  // Shopping logo (falls back to the old star if the asset is missing)
+                  ? Image.asset(
+                      'assets/images/shopping/home_shopping_icon.png',
+                      width: size * 0.84, height: size * 0.84,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) =>
+                          Icon(cat.icon, color: Colors.white, size: size * 0.5),
+                    )
+                  : Icon(cat.icon, color: Colors.white, size: size * 0.5),
         ),
       ),
     );

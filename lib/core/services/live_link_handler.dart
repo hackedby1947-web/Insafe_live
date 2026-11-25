@@ -8,6 +8,7 @@ import '../../features/auth/bloc/auth_bloc.dart';
 import '../api/room_api.dart';
 import '../di/injection.dart';
 import '../router/app_router.dart';
+import 'realtime_service.dart' show liveHealthLog;
 
 /// Opens shared live links: `https://insafapi.insafelive.com/live/{uuid}`
 ///
@@ -36,6 +37,47 @@ class LiveLinkHandler {
   bool      _busy         = false;
   bool      _routerHooked = false;
   BuildContext? _dialogCtx;
+
+  // ── live_stability_v2: which live screens are open ────────────────────────
+  // Every LiveRoomScreen registers itself, so "am I in a live / am I its host"
+  // is known even while a chat or profile screen is on top of the live.
+  final Map<String, bool> _openLives = {}; // roomId → I am the host
+  String? _lastOpenedRoom;
+
+  void registerLiveScreen(String roomId, bool isHost) {
+    _openLives[roomId.toLowerCase()] = isHost;
+    _lastOpenedRoom = roomId.toLowerCase();
+  }
+
+  void unregisterLiveScreen(String roomId) {
+    _openLives.remove(roomId.toLowerCase());
+    if (_lastOpenedRoom == roomId.toLowerCase()) {
+      _lastOpenedRoom = _openLives.isEmpty ? null : _openLives.keys.last;
+    }
+  }
+
+  /// I am hosting a live right now.
+  bool get isHostingLive => _openLives.values.any((h) => h);
+
+  /// live_stability_v2: the ONE guarded way to open a live from a push
+  /// notification, an in-app banner or a share link (same rules as links:
+  /// host → confirm first, viewer/guest → leave properly, same room → nothing).
+  void openRoom(String roomId) {
+    final id = roomId.trim().toLowerCase();
+    if (id.isEmpty) return;
+    final now = DateTime.now();
+    if (id == _lastId && _lastAt != null && now.difference(_lastAt!) < _debounce) {
+      return;
+    }
+    _lastId  = id;
+    _lastAt  = now;
+    _pending = id;
+    if (!_routerHooked) {
+      _routerHooked = true;
+      AppRouter.router.routerDelegate.addListener(tryOpenPending);
+    }
+    tryOpenPending();
+  }
 
   /// Room UUID from a valid live link, otherwise null.
   static String? roomIdFrom(Uri uri) {
@@ -99,12 +141,19 @@ class LiveLinkHandler {
 
       final loc    = _currentUri;
       final seg    = loc.pathSegments;
-      final inRoom = seg.length >= 2 && (seg[0] == 'live' || seg[0] == 'feed');
+      // live_stability_v2: a live screen may be open under a chat / profile
+      // screen — the registry knows; the location covers older paths.
+      final onLivePath = seg.length >= 2 && (seg[0] == 'live' || seg[0] == 'feed');
+      final inRoom = onLivePath || _openLives.isNotEmpty;
 
-      if (inRoom && seg[1].toLowerCase() == id) return; // already watching it
-      if (inRoom && loc.queryParameters['host'] == 'true') {
-        _message('You are live now. End your live to join another one.');
-        return;
+      if (_openLives.containsKey(id) || (onLivePath && seg[1].toLowerCase() == id)) {
+        return; // already watching / hosting it
+      }
+      if (isHostingLive || (onLivePath && loc.queryParameters['host'] == 'true')) {
+        // Never end the host's live by a tap: ask first, Cancel is the default.
+        final endIt = await _confirmEndLive(ctx);
+        if (endIt != true || !ctx.mounted) return;
+        liveHealthLog('host chose to end the live and open another one');
       }
 
       final auth = ctx.read<AuthBloc>().state;
@@ -168,6 +217,29 @@ class LiveLinkHandler {
       _busy = false;
       if (_pending != null) tryOpenPending(); // a newer link arrived meanwhile
     }
+  }
+
+  /// live_stability_v2: "You are live now…" — true only if the host taps End.
+  Future<bool?> _confirmEndLive(BuildContext ctx) {
+    return showDialog<bool>(
+      context:          ctx,
+      useRootNavigator: true,
+      builder: (d) => AlertDialog(
+        title:   const Text('You are live now'),
+        content: const Text('End your live and open this one?'),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.of(d).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(d).pop(true),
+            child: const Text('End live'),
+          ),
+        ],
+      ),
+    );
   }
 
   void _showLoading(BuildContext ctx) {

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:voxa_rtc_engine/voxa_rtc_engine.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:permission_handler/permission_handler.dart';
 
@@ -51,6 +52,29 @@ class AgoraService {
   ValueChanged<int>?    onUserSpeaking;
   VoidCallback?         onJoinedChannel;
   ValueChanged<String>? onError;
+
+  // live_stability_v2: health callbacks (set by the active LiveRoomBloc).
+  /// (connection state, reason) of the CURRENT channel.
+  void Function(ConnectionStateType state, ConnectionChangedReasonType reason)? onConnectionState;
+  /// Local microphone capture state.
+  void Function(LocalAudioStreamState state, LocalAudioStreamReason reason)? onLocalAudioState;
+  /// Local camera capture state (camera sources only, not screen share).
+  void Function(LocalVideoStreamState state, LocalVideoStreamReason reason)? onLocalVideoState;
+  /// Rejoined the current channel after a network loss.
+  VoidCallback? onRejoined;
+  /// The RTC token expires in ~30 s (willExpire = true) or already expired.
+  void Function(bool willExpire)? onTokenNeeded;
+
+  /// Last connection state Agora reported for the current channel.
+  ConnectionStateType connectionState = ConnectionStateType.connectionStateDisconnected;
+  /// Last local audio / video capture state.
+  LocalAudioStreamState localAudioState = LocalAudioStreamState.localAudioStreamStateStopped;
+  LocalVideoStreamState localVideoState = LocalVideoStreamState.localVideoStreamStateStopped;
+
+  // Last join parameters, for a full re-join of the same channel.
+  int  _lastUid    = 0;
+  bool _lastIsHost = false;
+  String? get channelId => _channelId;
 
   RtcEngine? get engine        => _engine;
   bool get isInitialized       => _initialized;
@@ -198,14 +222,52 @@ class AgoraService {
 
         onTokenPrivilegeWillExpire: (connection, token) {
           debugPrint('[Agora] ⚠️ Token will expire');
+          // live_stability_v2: renew before it expires (was only logged).
+          if (connection.channelId != _channelId) return;
+          onTokenNeeded?.call(true);
         },
 
         onConnectionStateChanged: (connection, state, reason) {
           debugPrint('[Agora] 🔌 Connection state=$state reason=$reason');
+          // live_stability_v2: report to the room (was only logged).
+          if (connection.channelId != _channelId) return;
+          connectionState = state;
+          onConnectionState?.call(state, reason);
         },
 
         onRequestToken: (connection) {
           debugPrint('[Agora] 🔑 Token expired — need refresh');
+          if (connection.channelId != _channelId) return;
+          onTokenNeeded?.call(false);
+        },
+
+        // ── live_stability_v2 ────────────────────────────────────────────
+        onRejoinChannelSuccess: (connection, elapsed) {
+          if (kDebugMode) debugPrint('[LIVE-HEALTH] agora rejoined channel after ${elapsed}ms');
+          if (connection.channelId != _channelId) return;
+          onRejoined?.call();
+        },
+
+        onLocalAudioStateChanged: (connection, state, reason) {
+          if (kDebugMode) debugPrint('[LIVE-HEALTH] agora local audio ${state.name} (${reason.name})');
+          localAudioState = state;
+          onLocalAudioState?.call(state, reason);
+        },
+
+        onLocalVideoStateChanged: (source, state, reason) {
+          // Screen-share states are handled by the screen-share code.
+          if (source != VideoSourceType.videoSourceCamera &&
+              source != VideoSourceType.videoSourceCameraPrimary) {
+            return;
+          }
+          if (kDebugMode) debugPrint('[LIVE-HEALTH] agora local video ${state.name} (${reason.name})');
+          localVideoState = state;
+          onLocalVideoState?.call(state, reason);
+        },
+
+        onAudioDeviceStateChanged: (deviceId, deviceType, deviceState) {
+          // Headset / Bluetooth / earpiece changes (also during a phone call).
+          if (kDebugMode) debugPrint('[LIVE-HEALTH] agora audio device ${deviceType.name} → ${deviceState.name}');
         },
       ),
     );
@@ -296,6 +358,9 @@ class AgoraService {
 
     // Remember which channel we are in so late events of old rooms are ignored
     _channelId = channelId;
+    _lastUid    = uid;      // live_stability_v2: for rejoinChannel()
+    _lastIsHost = isHost;
+    connectionState = ConnectionStateType.connectionStateConnecting;
 
     await engine.joinChannel(
       token: token,
@@ -319,6 +384,57 @@ class AgoraService {
 
     debugPrint(
         '[Agora] joinChannel called. channel=$channelId uid=$uid isHost=$isHost');
+  }
+
+  // ───────────────── live_stability_v2: RECOVERY ─────────────────
+
+  /// Give Agora a fresh token for the current channel.
+  Future<void> renewToken(String token) async {
+    final e = _engine;
+    if (e == null || _channelId == null) return;
+    await e.renewToken(token);
+  }
+
+  /// Re-applies what the user WANTS (not a default) after a call / resume /
+  /// capture failure: capture on, mic muted or not, camera published or not.
+  /// [rePublish] also re-sends the broadcaster role and publish options.
+  Future<void> recoverLocalMedia({
+    required bool micOn,
+    required bool cameraOn,
+    bool rePublish = false,
+  }) async {
+    final e = _engine;
+    if (e == null || !_inChannel) return;
+    await e.enableLocalAudio(true);
+    if (rePublish) {
+      await e.setClientRole(role: ClientRoleType.clientRoleBroadcaster);
+      await e.updateChannelMediaOptions(ChannelMediaOptions(
+        clientRoleType:         ClientRoleType.clientRoleBroadcaster,
+        publishMicrophoneTrack: true,
+        publishCameraTrack:     cameraOn,
+      ));
+    }
+    await muteLocalAudio(!micOn);
+    if (_modeVideo == true) {
+      if (cameraOn) {
+        await e.enableLocalVideo(true);
+        await muteLocalVideo(false);
+      } else {
+        await muteLocalVideo(true);
+      }
+    }
+    if (kDebugMode) {
+      debugPrint('[LIVE-HEALTH] agora media re-applied mic=$micOn camera=$cameraOn rePublish=$rePublish');
+    }
+  }
+
+  /// Last-resort recovery: leave and join the SAME channel again with a fresh
+  /// token (same uid and role as the last join).
+  Future<void> rejoinChannel(String token) async {
+    final channel = _channelId;
+    if (channel == null || _engine == null) return;
+    if (kDebugMode) debugPrint('[LIVE-HEALTH] agora full re-join of the channel');
+    await joinChannel(token: token, channelId: channel, uid: _lastUid, isHost: _lastIsHost);
   }
 
   // ───────────────── CONTROLS ─────────────────
@@ -706,6 +822,7 @@ class AgoraService {
       final engine = _engine;
       _inChannel = false;
       _channelId = null; // ignore any late event from the room we just left
+      connectionState = ConnectionStateType.connectionStateDisconnected; // live_stability_v2
 
       if (engine != null) {
         // 1) the only things the next join actually has to wait for

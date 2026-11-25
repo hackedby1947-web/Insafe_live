@@ -13,7 +13,7 @@ class ApiConstants {
     'WS_URL',
     defaultValue: 'wss://insafapi.insafelive.com/ws',
     // defaultValue: 'wss://testing-insafapi.insafelive.com/ws',
-
+ 
 
   );
 

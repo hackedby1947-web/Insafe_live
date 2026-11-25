@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../api/auth_api.dart';
 import '../router/app_router.dart';
 import '../di/injection.dart';
+import 'live_link_handler.dart';
 
 /// Background message handler — must be top-level
 @pragma('vm:entry-point')
@@ -90,7 +91,11 @@ class PushNotificationService {
     switch (type) {
       case 'host_live':
         final roomId = data['room_id'] as String?;
-        if (roomId != null) context.push('/live/$roomId');
+        // live_stability_v2: was context.push('/live/$roomId') — a second
+        // LiveRoomScreen on top took the host's Agora channel and WS room.
+        // Now the same guarded entry as share links (host → confirm,
+        // viewer/guest → leave properly, same room → nothing).
+        if (roomId != null) LiveLinkHandler.instance.openRoom(roomId);
 
       case 'dm_message':
         final convId = data['conversation_id'] as String?;
@@ -116,6 +121,12 @@ class PushNotificationService {
     final title = notification?.title ?? (message.data['title'] as String?) ?? '';
     final body  = notification?.body  ?? (message.data['body']  as String?) ?? '';
     if (title.isEmpty && body.isEmpty) return;
+
+    // live_stability_v2: while I am hosting, no "X is live" banner that could
+    // be tapped by accident (the tap would be safe now, but it is noise).
+    if (message.data['type'] == 'host_live' && LiveLinkHandler.instance.isHostingLive) {
+      return;
+    }
 
     // App open thakle system notification ashe na, tai nijeder sound + vibration
     SystemSound.play(SystemSoundType.alert);

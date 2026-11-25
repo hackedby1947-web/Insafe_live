@@ -137,6 +137,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/images/shopping/
     - assets/fonts/
     - assets/images/default_room_bg.png
     - assets/images/seat_throne.png

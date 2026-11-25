@@ -1,314 +1,459 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:shimmer/shimmer.dart';
 
-import '../bloc/cart_bloc.dart';
-import '../models/shopping_models.dart';
 import '../shopping_theme.dart';
 
-/// Round glass icon button (header actions).
-class ShopIconButton extends StatelessWidget {
-  const ShopIconButton({super.key, required this.icon, required this.onTap, this.size = 42});
+/// 3D illustration from assets/images/shopping/ with a safe fallback, so a
+/// missing file never crashes or leaves a hole.
+class ShopAsset extends StatelessWidget {
+  const ShopAsset(this.name, {
+    super.key,
+    required this.width,
+    required this.height,
+    required this.fallbackIcon,
+    this.fallbackColors = const [Color(0xFF8B5CF6), Color(0xFF5B21B6)],
+    this.fit = BoxFit.contain,
+  });
 
-  final IconData      icon;
-  final VoidCallback? onTap;
-  final double        size;
-
-  @override
-  Widget build(BuildContext context) {
-    final s = shopScale(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: Container(
-        width:  size * s,
-        height: size * s,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: const Color(0x8C241050),
-          border: Border.all(color: ShopColors.border, width: 1.1),
-          boxShadow: [BoxShadow(color: ShopColors.purple.withValues(alpha: 0.25), blurRadius: 10)],
-        ),
-        child: Icon(icon, color: Colors.white, size: size * 0.5 * s),
-      ),
-    );
-  }
-}
-
-/// Cart icon with the live item-count badge (reads CartBloc).
-class CartBadgeIcon extends StatelessWidget {
-  const CartBadgeIcon({super.key, required this.onTap});
-
-  final VoidCallback onTap;
+  final String       name;
+  final double       width;
+  final double       height;
+  final IconData     fallbackIcon;
+  final List<Color>  fallbackColors;
+  final BoxFit       fit;
 
   @override
   Widget build(BuildContext context) {
-    final s = shopScale(context);
-    return BlocBuilder<CartBloc, CartState>(
-      buildWhen: (a, b) => a.count != b.count,
-      builder: (context, cart) => Stack(
-        clipBehavior: Clip.none,
-        children: [
-          ShopIconButton(icon: Icons.shopping_cart_outlined, onTap: onTap),
-          if (cart.count > 0)
-            Positioned(
-              right: -3 * s,
-              top:   -3 * s,
-              child: Container(
-                constraints: BoxConstraints(minWidth: 19 * s),
-                height: 19 * s,
-                padding: EdgeInsets.symmetric(horizontal: 5 * s),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10 * s),
-                  gradient: const LinearGradient(colors: [ShopColors.pink, ShopColors.violet]),
-                  border: Border.all(color: ShopColors.bgTop, width: 1.5),
-                ),
-                child: Text(
-                  cart.count > 99 ? '99+' : '${cart.count}',
-                  style: TextStyle(color: Colors.white, fontSize: 10.5 * s, fontWeight: FontWeight.w800),
-                ),
+    return SizedBox(
+      width: width, height: height,
+      child: Image.asset(
+        'assets/images/shopping/$name',
+        fit: fit,
+        errorBuilder: (_, __, ___) => Center(
+          child: Container(
+            width: width * 0.9, height: height * 0.9,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(width * 0.26),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft, end: Alignment.bottomRight,
+                colors: fallbackColors,
               ),
             ),
-        ],
+            alignment: Alignment.center,
+            child: Icon(fallbackIcon, color: Colors.white, size: width * 0.5),
+          ),
+        ),
       ),
     );
   }
 }
 
-/// Category chip; selected → gradient fill + glow.
-class CategoryChip extends StatelessWidget {
-  const CategoryChip({
+/// Violet gradient button (Add to Cart, Checkout, Place Order …).
+class ShopButton extends StatelessWidget {
+  const ShopButton({
     super.key,
     required this.label,
-    required this.selected,
     required this.onTap,
     this.icon,
+    this.height = 48,
+    this.radius = 14,
+    this.fontSize = 15,
+    this.loading = false,
+    this.gradient = ShopColors.button,
+    this.foreground = Colors.white,
   });
 
-  final String       label;
-  final String?      icon;
-  final bool         selected;
-  final VoidCallback onTap;
+  final String        label;
+  final VoidCallback? onTap;
+  final IconData?     icon;
+  final double        height;
+  final double        radius;
+  final double        fontSize;
+  final bool          loading;
+  final Gradient      gradient;
+  final Color         foreground;
 
   @override
   Widget build(BuildContext context) {
-    final s = shopScale(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 8 * s),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(22),
-          gradient: selected ? ShopColors.primaryGradient : null,
-          color: selected ? null : const Color(0x662A1260),
-          border: Border.all(
-            color: selected ? Colors.white.withValues(alpha: 0.35) : ShopColors.borderLo,
+    final enabled = onTap != null && !loading;
+    return Opacity(
+      opacity: onTap == null ? 0.5 : 1,
+      child: Material(
+        color: Colors.transparent,
+        child: Ink(
+          height: height,
+          decoration: BoxDecoration(
+            gradient: gradient,
+            borderRadius: BorderRadius.circular(radius),
           ),
-          boxShadow: selected
-              ? [BoxShadow(color: ShopColors.pink.withValues(alpha: 0.35), blurRadius: 12)]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (icon != null) ...[
-              Text(icon!, style: TextStyle(fontSize: 14 * s)),
-              SizedBox(width: 6 * s),
-            ],
-            Text(
-              label,
-              style: TextStyle(
-                color: selected ? Colors.white : ShopColors.lavender,
-                fontSize: 13.5 * s,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(radius),
+            onTap: enabled ? onTap : null,
+            child: Center(
+              child: loading
+                  ? SizedBox(
+                      width: height * 0.45, height: height * 0.45,
+                      child: CircularProgressIndicator(strokeWidth: 2.2, color: foreground),
+                    )
+                  : FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (icon != null) ...[
+                            Icon(icon, color: foreground, size: fontSize + 3),
+                            const SizedBox(width: 6),
+                          ],
+                          Text(label,
+                              style: TextStyle(
+                                  color: foreground, fontSize: fontSize,
+                                  fontWeight: FontWeight.w700)),
+                        ]),
+                      ),
+                    ),
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 }
 
-/// − 1 + stepper.
-class QuantityStepper extends StatelessWidget {
-  const QuantityStepper({
+/// Outlined secondary button.
+class ShopOutlineButton extends StatelessWidget {
+  const ShopOutlineButton({
     super.key,
-    required this.value,
-    required this.onChanged,
-    this.min = 1,
-    this.max = 99,
-    this.compact = false,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.height = 48,
+    this.color = ShopColors.violet,
+    this.loading = false,
   });
 
-  final int               value;
-  final ValueChanged<int> onChanged;
-  final int               min;
-  final int               max;
-  final bool              compact;
+  final String        label;
+  final VoidCallback? onTap;
+  final IconData?     icon;
+  final double        height;
+  final Color         color;
+  final bool          loading;
 
   @override
   Widget build(BuildContext context) {
-    final s = shopScale(context);
-    final d = (compact ? 28 : 36) * s;
-    Widget btn(IconData icon, bool enabled, int next) => GestureDetector(
-          onTap: enabled ? () => onChanged(next) : null,
-          child: Container(
-            width: d, height: d,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: enabled ? ShopColors.primaryGradient : null,
-              color: enabled ? null : const Color(0x332A1260),
-            ),
-            child: Icon(icon, size: d * 0.55,
-                color: enabled ? Colors.white : Colors.white.withValues(alpha: 0.3)),
-          ),
-        );
-    return Container(
-      padding: EdgeInsets.all(3 * s),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(30),
-        color: const Color(0x592A1260),
-        border: Border.all(color: ShopColors.borderLo),
+    return SizedBox(
+      height: height,
+      child: OutlinedButton(
+        onPressed: loading ? null : onTap,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: color,
+          side: BorderSide(color: color.withValues(alpha: 0.6), width: 1.4),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+          backgroundColor: Colors.white,
+        ),
+        child: loading
+            ? SizedBox(width: 20, height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2, color: color))
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (icon != null) ...[Icon(icon, size: 18), const SizedBox(width: 6)],
+                  Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                ]),
+              ),
       ),
+    );
+  }
+}
+
+/// "৳1,399  ৳1,999" — old price struck through only when higher.
+class ShopPrice extends StatelessWidget {
+  const ShopPrice({super.key, required this.price, this.oldPrice, this.size = 17});
+
+  final int  price;
+  final int? oldPrice;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final showOld = oldPrice != null && oldPrice! > price;
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
         children: [
-          btn(Icons.remove_rounded, value > min, value - 1),
-          SizedBox(
-            width: (compact ? 30 : 40) * s,
-            child: Text(
-              '$value',
-              textAlign: TextAlign.center,
+          Text(formatTaka(price),
               style: TextStyle(
-                color: Colors.white, fontSize: (compact ? 14 : 16) * s, fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          btn(Icons.add_rounded, value < max, value + 1),
+                  color: ShopColors.purple, fontSize: size, fontWeight: FontWeight.w800)),
+          if (showOld) ...[
+            SizedBox(width: size * 0.35),
+            Text(formatTaka(oldPrice!),
+                style: TextStyle(
+                  color: ShopColors.muted, fontSize: size * 0.68,
+                  decoration: TextDecoration.lineThrough,
+                  decorationColor: ShopColors.muted,
+                )),
+          ],
         ],
       ),
     );
   }
 }
 
-/// Colored order-status chip.
-class OrderStatusChip extends StatelessWidget {
-  const OrderStatusChip({super.key, required this.status});
-
-  final OrderStatus status;
-
-  static Color colorOf(OrderStatus s) => switch (s) {
-        OrderStatus.pending   => const Color(0xFFF59E0B),
-        OrderStatus.confirmed => const Color(0xFF3B82F6),
-        OrderStatus.shipped   => const Color(0xFFA855F7),
-        OrderStatus.delivered => const Color(0xFF22C55E),
-        OrderStatus.cancelled => const Color(0xFFEF4444),
-      };
+/// Red "-30%" badge.
+class DiscountBadge extends StatelessWidget {
+  const DiscountBadge(this.percent, {super.key, this.scale = 1});
+  final int    percent;
+  final double scale;
 
   @override
-  Widget build(BuildContext context) {
-    final s = shopScale(context);
-    final c = colorOf(status);
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10 * s, vertical: 4 * s),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(20),
-        color: c.withValues(alpha: 0.18),
-        border: Border.all(color: c.withValues(alpha: 0.8)),
-      ),
-      child: Text(
-        status.label,
-        style: TextStyle(color: c, fontSize: 12 * s, fontWeight: FontWeight.w700),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Container(
+        padding: EdgeInsets.symmetric(horizontal: 6 * scale, vertical: 2.5 * scale),
+        decoration: BoxDecoration(
+          color: ShopColors.red,
+          borderRadius: BorderRadius.circular(8 * scale),
+        ),
+        child: Text('-$percent%',
+            style: TextStyle(
+                color: Colors.white, fontSize: 10.5 * scale, fontWeight: FontWeight.w800)),
+      );
 }
 
-/// Simple top bar used by the inner shopping screens.
-class ShopTopBar extends StatelessWidget {
-  const ShopTopBar({super.key, required this.title, this.trailing, this.onBack});
-
+/// Section title with the purple accent bar and an optional "See All →".
+class ShopSectionHeader extends StatelessWidget {
+  const ShopSectionHeader({super.key, required this.title, this.onSeeAll});
   final String        title;
-  final Widget?       trailing;
-  final VoidCallback? onBack;
+  final VoidCallback? onSeeAll;
 
   @override
   Widget build(BuildContext context) {
     final s = shopScale(context);
-    return Padding(
-      padding: EdgeInsets.fromLTRB(14 * s, 8 * s, 14 * s, 8 * s),
-      child: Row(
-        children: [
-          ShopIconButton(
-            icon:  Icons.arrow_back_rounded,
-            onTap: onBack ?? () => Navigator.maybePop(context),
-          ),
-          SizedBox(width: 12 * s),
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: Colors.white, fontSize: 21 * s, fontWeight: FontWeight.w800),
-            ),
-          ),
-          if (trailing != null) trailing!,
-        ],
+    return Row(children: [
+      Container(
+        width: 5 * s, height: 20 * s,
+        decoration: BoxDecoration(
+          color: ShopColors.violetBtn, borderRadius: BorderRadius.circular(3),
+        ),
       ),
-    );
+      SizedBox(width: 9 * s),
+      Expanded(
+        child: Text(title,
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+                color: ShopColors.ink, fontSize: 17 * s, fontWeight: FontWeight.w800)),
+      ),
+      if (onSeeAll != null)
+        InkWell(
+          onTap: onSeeAll,
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text('See All',
+                  style: TextStyle(
+                      color: ShopColors.violetBtn, fontSize: 14 * s,
+                      fontWeight: FontWeight.w800)),
+              SizedBox(width: 4 * s),
+              Icon(Icons.arrow_forward_rounded, color: ShopColors.violetBtn, size: 18 * s),
+            ]),
+          ),
+        ),
+    ]);
   }
 }
 
-/// Centered message with icon + optional button (empty / error states).
-class ShopMessage extends StatelessWidget {
-  const ShopMessage({
+/// Empty / error state with an optional action.
+class ShopStateView extends StatelessWidget {
+  const ShopStateView({
     super.key,
     required this.icon,
     required this.title,
     this.message,
-    this.action,
+    this.actionLabel,
+    this.onAction,
   });
 
-  final IconData icon;
-  final String   title;
-  final String?  message;
-  final Widget?  action;
+  final IconData      icon;
+  final String        title;
+  final String?       message;
+  final String?       actionLabel;
+  final VoidCallback? onAction;
+
+  factory ShopStateView.error(String message, VoidCallback onRetry) => ShopStateView(
+        icon: Icons.wifi_off_rounded,
+        title: 'Something went wrong',
+        message: message,
+        actionLabel: 'Retry',
+        onAction: onRetry,
+      );
 
   @override
   Widget build(BuildContext context) {
-    final s = shopScale(context);
-    return Center(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.all(28 * s),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 96 * s, height: 96 * s,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(colors: [Color(0x665B21B6), Color(0x66C026D3)]),
-                border: Border.all(color: ShopColors.border),
-                boxShadow: [BoxShadow(color: ShopColors.purple.withValues(alpha: 0.35), blurRadius: 24)],
-              ),
-              child: Icon(icon, color: Colors.white, size: 46 * s),
-            ),
-            SizedBox(height: 18 * s),
-            Text(title,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.white, fontSize: 18 * s, fontWeight: FontWeight.w800)),
-            if (message != null) ...[
-              SizedBox(height: 8 * s),
-              Text(message!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: ShopColors.muted, fontSize: 14 * s, height: 1.4)),
-            ],
-            if (action != null) ...[SizedBox(height: 20 * s), action!],
-          ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 76, height: 76,
+          decoration: const BoxDecoration(color: ShopColors.lilac, shape: BoxShape.circle),
+          child: Icon(icon, color: ShopColors.violet, size: 36),
         ),
+        const SizedBox(height: 14),
+        Text(title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+                color: ShopColors.ink, fontSize: 17, fontWeight: FontWeight.w800)),
+        if (message != null) ...[
+          const SizedBox(height: 6),
+          Text(message!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: ShopColors.muted, fontSize: 13.5, height: 1.4)),
+        ],
+        if (actionLabel != null && onAction != null) ...[
+          const SizedBox(height: 18),
+          SizedBox(
+            width: 170,
+            child: ShopButton(label: actionLabel!, onTap: onAction, height: 44),
+          ),
+        ],
+      ]),
+    );
+  }
+}
+
+/// Grey shimmer block used by every skeleton.
+class SkeletonBox extends StatelessWidget {
+  const SkeletonBox({super.key, this.width, this.height, this.radius = 12});
+  final double? width;
+  final double? height;
+  final double  radius;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: width, height: height,
+        decoration: BoxDecoration(
+          color: Colors.white, borderRadius: BorderRadius.circular(radius),
+        ),
+      );
+}
+
+class ShopShimmer extends StatelessWidget {
+  const ShopShimmer({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Shimmer.fromColors(
+        baseColor: const Color(0xFFE9E4F5),
+        highlightColor: const Color(0xFFF8F6FD),
+        child: child,
+      );
+}
+
+/// − qty + stepper.
+class QtyStepper extends StatelessWidget {
+  const QtyStepper({
+    super.key,
+    required this.qty,
+    required this.onChanged,
+    this.min = 1,
+    this.max = 99,
+    this.busy = false,
+    this.compact = false,
+  });
+
+  final int qty;
+  final int min;
+  final int max;
+  final bool busy;
+  final bool compact;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final d = compact ? 28.0 : 36.0;
+    Widget btn(IconData i, bool on, VoidCallback f) => InkWell(
+          onTap: on && !busy ? f : null,
+          borderRadius: BorderRadius.circular(d / 2),
+          child: Container(
+            width: d, height: d,
+            decoration: BoxDecoration(
+              color: on ? ShopColors.lilac : const Color(0xFFF2F0F7),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(i, size: d * 0.5,
+                color: on ? ShopColors.violet : ShopColors.muted.withValues(alpha: 0.6)),
+          ),
+        );
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      btn(Icons.remove_rounded, qty > min, () => onChanged(qty - 1)),
+      SizedBox(
+        width: compact ? 30 : 38,
+        child: busy
+            ? const Center(
+                child: SizedBox(width: 14, height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2, color: ShopColors.violet)))
+            : Text('$qty',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: ShopColors.ink, fontSize: compact ? 14 : 16,
+                    fontWeight: FontWeight.w800)),
       ),
+      btn(Icons.add_rounded, qty < max, () => onChanged(qty + 1)),
+    ]);
+  }
+}
+
+/// White rounded card with the soft purple shadow.
+class ShopCard extends StatelessWidget {
+  const ShopCard({super.key, required this.child, this.padding = const EdgeInsets.all(14), this.radius = 18});
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: padding,
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(radius),
+          boxShadow: ShopColors.softShadow(0.07),
+        ),
+        child: child,
+      );
+}
+
+void showShopSnack(BuildContext context, String message, {bool error = false}) {
+  ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(
+      content: Text(message),
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: error ? ShopColors.red : ShopColors.ink,
+      duration: const Duration(seconds: 3),
+    ));
+}
+
+/// Small red count badge (hidden at 0).
+class CountBadge extends StatelessWidget {
+  const CountBadge(this.count, {super.key});
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return const SizedBox.shrink();
+    return Container(
+      constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: ShopColors.red,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: Colors.white, width: 1.5),
+      ),
+      alignment: Alignment.center,
+      child: Text(count > 99 ? '99+' : '$count',
+          style: const TextStyle(
+              color: Colors.white, fontSize: 10, fontWeight: FontWeight.w800, height: 1.1)),
     );
   }
 }

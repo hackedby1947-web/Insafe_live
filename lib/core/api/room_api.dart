@@ -107,8 +107,12 @@ class RoomApi {
         data: {'password': password}) as Map<String, dynamic>;
   }
 
-  Future<Map<String, dynamic>> endRoom(String roomId) async {
-    return await _client.post('/rooms/$roomId/end') as Map<String, dynamic>;
+  /// [noExtend] (live_stability_v2, added field no_extend=1): the live was
+  /// already over (server close the app could not recover) — the server must
+  /// not extend ended_at to "now". Old servers ignore it.
+  Future<Map<String, dynamic>> endRoom(String roomId, {bool noExtend = false}) async {
+    return await _client.post('/rooms/$roomId/end',
+        data: noExtend ? {'no_extend': 1} : null) as Map<String, dynamic>;
   }
 
   Future<void> followUser(String userId) async {
@@ -140,8 +144,23 @@ class RoomApi {
     return (res as Map<String, dynamic>)['viewer_count'] as int? ?? 0;
   }
 
-  Future<void> heartbeat(String roomId) async {
-    await _client.post('/rooms/$roomId/heartbeat');
+  /// Returns the server answer, e.g. {ok: true, room_status: 'live'|'ended',
+  /// end_reason: …}. (Callers that ignore it keep working.)
+  /// live_stability_v2: optional RTC health (added fields rtc / publishing);
+  /// the server only stores and logs it. Old servers ignore it.
+  Future<Map<String, dynamic>> heartbeat(String roomId,
+      {String? rtc, bool? publishing}) async {
+    final res = await _client.post('/rooms/$roomId/heartbeat',
+        data: rtc == null ? null : {'rtc': rtc, 'publishing': publishing ?? false});
+    return res is Map ? Map<String, dynamic>.from(res) : const <String, dynamic>{};
+  }
+
+  /// Existing GET /users/{id} — used to give a call tile a name/avatar when
+  /// Agora reports a guest before the server event arrives.
+  Future<Map<String, dynamic>> getUserBrief(String userId) async {
+    final res = await _client.get('/users/$userId');
+    final m = res is Map ? Map<String, dynamic>.from(res) : <String, dynamic>{};
+    return m['user'] is Map ? Map<String, dynamic>.from(m['user'] as Map) : m;
   }
 
   Future<Map<String, dynamic>> refreshToken(String roomId) async {

@@ -1,25 +1,24 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../bloc/cart_bloc.dart';
+import '../data/bd_locations.dart';
 import '../data/shopping_repository.dart';
 import '../models/shopping_models.dart';
 import '../shopping_routes.dart';
 import '../shopping_theme.dart';
-import '../widgets/glass_card.dart';
-import '../widgets/gradient_button.dart';
+import '../widgets/product_image.dart';
 import '../widgets/small_widgets.dart';
-import 'cart_screen.dart' show SummaryRow;
 
-/// Checkout: delivery info (validated), delivery option, payment method,
-/// order summary, Place Order.
+/// Checkout. [buyNowItems] = "Buy Now" from a product (the cart is left
+/// alone); null = order the whole cart.
 class CheckoutScreen extends StatefulWidget {
   const CheckoutScreen({super.key, this.buyNowItems});
-
-  /// "Order Now" from product details (one item). Null → the whole cart.
-  final List<CartItem>? buyNowItems;
+  final List<BuyNowLine>? buyNowItems;
 
   @override
   State<CheckoutScreen> createState() => _CheckoutScreenState();
@@ -29,464 +28,387 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _form    = GlobalKey<FormState>();
   final _name    = TextEditingController();
   final _phone   = TextEditingController();
-  final _area    = TextEditingController();
   final _address = TextEditingController();
-  final _note    = TextEditingController();
-  final _repo    = ShoppingRepository.instance;
+  String? _division;
+  String? _district;
 
-  String?         _district;
-  DeliveryOption  _delivery = DeliveryOption.insideDhaka;
-  PaymentMethod   _payment  = PaymentMethod.cashOnDelivery;
-  bool            _placing  = false;
+  bool _placing = false;
+  Map<String, String> _serverErrors = {};
 
-  bool get _fromCart => widget.buyNowItems == null;
+  /// One key per checkout: retries / double taps can never create 2 orders.
+  late final String _idempotencyKey = _randomKey();
+
+  static final _bdPhone = RegExp(r'^01[3-9]\d{8}$');
+
+  static String _randomKey() {
+    final r = Random.secure();
+    return List.generate(32, (_) => r.nextInt(16).toRadixString(16)).join();
+  }
 
   @override
   void dispose() {
-    for (final c in [_name, _phone, _area, _address, _note]) {
+    for (final c in [_name, _phone, _address]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  List<CartItem> _items(CartState cart) => widget.buyNowItems ?? cart.items;
+  bool get _isBuyNow => widget.buyNowItems != null;
 
-  Future<void> _placeOrder(List<CartItem> items) async {
+  Future<void> _place() async {
+    if (_placing) return;
+    setState(() => _serverErrors = {});
+    if (!(_form.currentState?.validate() ?? false)) return;
     FocusScope.of(context).unfocus();
-    if (!(_form.currentState?.validate() ?? false)) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(
-          content: Text('Please fix the highlighted fields'),
-          backgroundColor: Color(0xFF7F1D1D),
-        ));
-      return;
-    }
     setState(() => _placing = true);
     try {
-      // TODO: connect API — placeOrder on the API repository (and start the
-      // bKash / Nagad payment flow here when payments are added).
-      final order = await _repo.placeOrder(OrderRequest(
-        items: items,
-        customer: CustomerInfo(
-          fullName: _name.text.trim(),
-          phone:    _phone.text.trim(),
-          district: _district!,
-          area:     _area.text.trim(),
-          address:  _address.text.trim(),
-          note:     _note.text.trim().isEmpty ? null : _note.text.trim(),
+      final order = await ShoppingRepository.instance.placeOrder(PlaceOrderRequest(
+        idempotencyKey: _idempotencyKey,
+        buyNow: widget.buyNowItems,
+        address: DeliveryAddress(
+          fullName:    _name.text.trim(),
+          phone:       _phone.text.trim(),
+          division:    _division!,
+          district:    _district!,
+          addressLine: _address.text.trim(),
         ),
-        delivery:      _delivery,
-        paymentMethod: _payment,
       ));
       if (!mounted) return;
-      if (_fromCart) context.read<CartBloc>().add(CartCleared());
+      final cart = context.read<CartBloc>();
+      _isBuyNow ? cart.load() : cart.clearLocal();
+      // Success is shown only after the server confirmed the order.
       context.pushReplacement(ShoppingPaths.success, extra: order);
-    } catch (e) {
+    } on ShopException catch (e) {
       if (!mounted) return;
       setState(() => _placing = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Could not place the order: $e'),
-        backgroundColor: const Color(0xFF7F1D1D),
-      ));
+      switch (e.kind) {
+        case ShopErrorKind.validation:
+          setState(() => _serverErrors = e.fieldErrors);
+          _form.currentState?.validate();
+          showShopSnack(context, e.message, error: true);
+        case ShopErrorKind.outOfStock:
+          context.read<CartBloc>().load();
+          _showStockDialog(e);
+        default:
+          showShopSnack(context, e.message, error: true);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _placing = false);
+      showShopSnack(context, 'Could not place the order. Please try again.', error: true);
+    }
+  }
+
+  void _showStockDialog(ShopException e) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: const Text('Not enough stock',
+            style: TextStyle(color: ShopColors.ink, fontWeight: FontWeight.w800)),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(e.message, style: const TextStyle(color: ShopColors.text)),
+          const SizedBox(height: 8),
+          for (final i in e.outOfStock)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text('• ${i.name}: ${i.available <= 0 ? 'out of stock' : 'only ${i.available} left'}',
+                  style: const TextStyle(color: ShopColors.red, fontWeight: FontWeight.w700)),
+            ),
+        ]),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              if (!_isBuyNow) context.pop(); // back to the cart to fix it
+            },
+            child: Text(_isBuyNow ? 'OK' : 'Edit cart',
+                style: const TextStyle(color: ShopColors.violet, fontWeight: FontWeight.w800)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String? _err(String key, String? local) => local ?? _serverErrors[key];
+
+  @override
+  Widget build(BuildContext context) {
+    return ShopPage(
+      appBar: shopAppBar(context, 'Checkout'),
+      child: BlocBuilder<CartBloc, CartState>(
+        builder: (context, st) {
+          final lines = _isBuyNow
+              ? widget.buyNowItems!.map((l) => _Line(l.product.name, l.product.imageUrl, l.variantText, l.qty, l.lineTotal)).toList()
+              : st.cart.items.map((l) => _Line(l.name, l.imageUrl, l.variantText, l.qty, l.lineTotal)).toList();
+          final subtotal = lines.fold<int>(0, (n, l) => n + l.total);
+          final fee      = st.cart.deliveryFee;
+          if (!_isBuyNow && st.cart.isEmpty && st.loaded) {
+            return const Center(
+              child: ShopStateView(icon: Icons.shopping_cart_outlined, title: 'Your cart is empty'),
+            );
+          }
+          return Form(
+            key: _form,
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+              children: [
+                const _Title('Delivery details'),
+                ShopCard(
+                  child: Column(children: [
+                    TextFormField(
+                      controller: _name,
+                      style: shopInputStyle,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.next,
+                      maxLength: 100,
+                      buildCounter: _noCounter,
+                      decoration: shopFieldDecoration(hint: 'Your full name', label: 'Full name', icon: Icons.person_outline_rounded),
+                      validator: (v) => _err('customer_name',
+                          (v ?? '').trim().length < 2 ? 'Please enter your full name' : null),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _phone,
+                      style: shopInputStyle,
+                      keyboardType: TextInputType.phone,
+                      textInputAction: TextInputAction.next,
+                      maxLength: 11,
+                      buildCounter: _noCounter,
+                      decoration: shopFieldDecoration(hint: '01XXXXXXXXX', label: 'Mobile number', icon: Icons.phone_outlined),
+                      validator: (v) => _err('phone',
+                          _bdPhone.hasMatch((v ?? '').trim()) ? null : 'Enter a valid number like 01XXXXXXXXX'),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: _division,
+                      isExpanded: true,
+                      dropdownColor: Colors.white,
+                      style: shopInputStyle,
+                      iconEnabledColor: ShopColors.violet,
+                      decoration: shopFieldDecoration(hint: 'Select division', label: 'Division', icon: Icons.map_outlined),
+                      items: [
+                        for (final d in bdDivisions.keys)
+                          DropdownMenuItem(value: d, child: Text(d)),
+                      ],
+                      onChanged: (v) => setState(() { _division = v; _district = null; }),
+                      validator: (v) => _err('division', v == null ? 'Please select a division' : null),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      key: ValueKey(_division),
+                      initialValue: _district,
+                      isExpanded: true,
+                      dropdownColor: Colors.white,
+                      style: shopInputStyle,
+                      iconEnabledColor: ShopColors.violet,
+                      decoration: shopFieldDecoration(hint: 'Select district', label: 'District', icon: Icons.location_city_outlined),
+                      items: [
+                        for (final d in bdDivisions[_division] ?? const <String>[])
+                          DropdownMenuItem(value: d, child: Text(d)),
+                      ],
+                      onChanged: _division == null ? null : (v) => setState(() => _district = v),
+                      validator: (v) => _err('district', v == null ? 'Please select a district' : null),
+                    ),
+
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _address,
+                      style: shopInputStyle,
+                      minLines: 2,
+                      maxLines: 3,
+                      maxLength: 255,
+                      buildCounter: _noCounter,
+                      decoration: shopFieldDecoration(hint: 'House, road, village, landmark', label: 'Full address', icon: Icons.home_outlined),
+                      validator: (v) => _err('address_line',
+                          (v ?? '').trim().length < 5 ? 'Please enter the full address' : null),
+                    ),
+                    const SizedBox(height: 12),
+                    const _WhatsAppHelp(),
+                  ]),
+                ),
+                const SizedBox(height: 18),
+                const _Title('Order summary'),
+                ShopCard(
+                  child: Column(children: [
+                    for (final l in lines) _SummaryLine(l),
+                    const Divider(height: 22, color: ShopColors.line),
+                    _AmountRow('Subtotal', formatTaka(subtotal)),
+                    _AmountRow('Delivery fee', formatTaka(fee)),
+                    const SizedBox(height: 4),
+                    _AmountRow('Total', formatTaka(subtotal + fee), bold: true),
+                    const SizedBox(height: 6),
+                    const Text('The final amount is confirmed by the shop when you place the order.',
+                        style: TextStyle(color: ShopColors.muted, fontSize: 11.5)),
+                  ]),
+                ),
+                const SizedBox(height: 18),
+                const _Title('Payment'),
+                ShopCard(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(children: [
+                    Container(
+                      width: 40, height: 40,
+                      decoration: BoxDecoration(color: ShopColors.lilac, borderRadius: BorderRadius.circular(12)),
+                      child: const Icon(Icons.payments_outlined, color: ShopColors.violet),
+                    ),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Cash on Delivery',
+                            style: TextStyle(color: ShopColors.ink, fontSize: 15, fontWeight: FontWeight.w800)),
+                        Text('Pay when you receive the parcel',
+                            style: TextStyle(color: ShopColors.muted, fontSize: 12.5)),
+                      ]),
+                    ),
+                    const Icon(Icons.radio_button_checked_rounded, color: ShopColors.violet),
+                  ]),
+                ),
+                const SizedBox(height: 22),
+                ShopButton(
+                  label: 'Place Order • ${formatTaka(subtotal + fee)}',
+                  icon: Icons.check_circle_outline_rounded,
+                  loading: _placing,
+                  onTap: lines.isEmpty ? null : _place,
+                  height: 52,
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  static Widget? _noCounter(BuildContext _, {required int currentLength, required bool isFocused, required int? maxLength}) => null;
+}
+
+/// Shop support WhatsApp number shown on the checkout form.
+/// TODO(owner): put the real number here (01XXXXXXXXX). While it is empty the
+/// help line is shown without a number.
+const kShopWhatsAppNumber = '';
+
+/// "অর্ডার করতে সমস্যা হলে WhatsApp করুন" — tap opens WhatsApp chat.
+class _WhatsAppHelp extends StatelessWidget {
+  const _WhatsAppHelp();
+
+  Future<void> _open(BuildContext context) async {
+    if (kShopWhatsAppNumber.isEmpty) return;
+    var n = kShopWhatsAppNumber.replaceAll(RegExp(r'[\s\-()+]'), '');
+    if (n.startsWith('0')) n = '88$n'; // 01XXXXXXXXX → 8801XXXXXXXXX
+    final url = Uri.parse('https://wa.me/$n?text=${Uri.encodeComponent('আমি অর্ডার করতে সমস্যায় পড়েছি।')}');
+    try {
+      final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
+      if (!ok && context.mounted) showShopSnack(context, 'Could not open WhatsApp', error: true);
+    } catch (_) {
+      if (context.mounted) showShopSnack(context, 'Could not open WhatsApp', error: true);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final s = shopScale(context);
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent),
-      child: Scaffold(
-        backgroundColor: ShopColors.bgTop,
-        resizeToAvoidBottomInset: true,
-        body: Stack(
-          children: [
-            const Positioned.fill(child: ShoppingBackground()),
-            SafeArea(
-              child: BlocBuilder<CartBloc, CartState>(
-                builder: (context, cart) {
-                  final items    = _items(cart);
-                  final subtotal = items.fold<int>(0, (n, i) => n + i.lineTotal);
-                  final delivery = _repo.deliveryCharge(_delivery);
-                  if (items.isEmpty) {
-                    return Column(children: [
-                      const ShopTopBar(title: 'Checkout'),
-                      Expanded(
-                        child: ShopMessage(
-                          icon: Icons.shopping_cart_outlined,
-                          title: 'Nothing to check out',
-                          action: SizedBox(
-                            width: 220 * s,
-                            child: GradientButton(
-                              label: 'Continue Shopping',
-                              onTap: () => popToShoppingHome(context),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ]);
-                  }
-                  return Column(
-                    children: [
-                      const ShopTopBar(title: 'Checkout'),
-                      Expanded(
-                        child: Form(
-                          key: _form,
-                          child: ListView(
-                            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                            padding: EdgeInsets.fromLTRB(14 * s, 4 * s, 14 * s, 16 * s),
-                            children: [
-                              _section('Delivery information', Icons.location_on_rounded, s),
-                              GlassCard(child: _deliveryFields(s)),
-                              SizedBox(height: 18 * s),
-                              _section('Delivery option', Icons.local_shipping_rounded, s),
-                              Row(
-                                children: [
-                                  for (final o in DeliveryOption.values) ...[
-                                    if (o != DeliveryOption.values.first) SizedBox(width: 10 * s),
-                                    Expanded(
-                                      child: _OptionCard(
-                                        selected: _delivery == o,
-                                        title: o.label,
-                                        subtitle: '${formatTaka(_repo.deliveryCharge(o))} · ${o.eta}',
-                                        icon: o == DeliveryOption.insideDhaka
-                                            ? Icons.location_city_rounded
-                                            : Icons.map_rounded,
-                                        onTap: () => setState(() => _delivery = o),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                              SizedBox(height: 18 * s),
-                              _section('Payment method', Icons.payments_rounded, s),
-                              for (final m in PaymentMethod.values) ...[
-                                _PaymentCard(
-                                  method: m,
-                                  selected: _payment == m,
-                                  onTap: () => setState(() => _payment = m),
-                                ),
-                                SizedBox(height: 10 * s),
-                              ],
-                              SizedBox(height: 8 * s),
-                              _section('Order summary', Icons.receipt_long_rounded, s),
-                              GlassCard(
-                                glow: true,
-                                child: Column(
-                                  children: [
-                                    for (final i in items) ...[
-                                      Row(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              '${i.quantity} × ${i.product.name}'
-                                              '${i.variantText.isEmpty ? '' : '\n${i.variantText}'}',
-                                              style: TextStyle(
-                                                  color: ShopColors.lavender, fontSize: 13 * s, height: 1.35),
-                                            ),
-                                          ),
-                                          SizedBox(width: 10 * s),
-                                          Text(formatTaka(i.lineTotal),
-                                              style: TextStyle(
-                                                  color: Colors.white, fontSize: 13.5 * s,
-                                                  fontWeight: FontWeight.w600)),
-                                        ],
-                                      ),
-                                      SizedBox(height: 8 * s),
-                                    ],
-                                    const Divider(color: ShopColors.borderLo, height: 12),
-                                    SizedBox(height: 4 * s),
-                                    SummaryRow(label: 'Subtotal', value: formatTaka(subtotal)),
-                                    SizedBox(height: 6 * s),
-                                    SummaryRow(
-                                        label: 'Delivery (${_delivery.label})',
-                                        value: formatTaka(delivery)),
-                                    SizedBox(height: 10 * s),
-                                    SummaryRow(
-                                        label: 'Total', value: formatTaka(subtotal + delivery), strong: true),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      Padding(
-                        padding: EdgeInsets.fromLTRB(14 * s, 6 * s, 14 * s, 12 * s),
-                        child: GradientButton(
-                          label: 'Place Order  •  ${formatTaka(subtotal + delivery)}',
-                          icon: Icons.check_circle_rounded,
-                          loading: _placing,
-                          onTap: () => _placeOrder(items),
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
-          ],
+    const green = Color(0xFF16A34A);
+    return InkWell(
+      onTap: kShopWhatsAppNumber.isEmpty ? null : () => _open(context),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFECFDF3),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFBBF7D0)),
         ),
+        child: Row(children: [
+          const Icon(Icons.chat_rounded, color: green, size: 20),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(children: [
+                const TextSpan(text: 'অর্ডার করতে সমস্যা হলে WhatsApp করুন'),
+                if (kShopWhatsAppNumber.isNotEmpty)
+                  TextSpan(
+                    text: ': $kShopWhatsAppNumber',
+                    style: const TextStyle(fontWeight: FontWeight.w800, decoration: TextDecoration.underline),
+                  ),
+              ]),
+              style: const TextStyle(color: Color(0xFF166534), fontSize: 13.5, fontWeight: FontWeight.w600, height: 1.35),
+            ),
+          ),
+        ]),
       ),
     );
   }
+}
 
-  Widget _section(String title, IconData icon, double s) => Padding(
-        padding: EdgeInsets.only(bottom: 10 * s, left: 2 * s),
-        child: Row(
-          children: [
-            Icon(icon, color: ShopColors.violetHi, size: 20 * s),
-            SizedBox(width: 8 * s),
-            Text(title,
-                style: TextStyle(color: Colors.white, fontSize: 16 * s, fontWeight: FontWeight.w800)),
-          ],
-        ),
+class _Line {
+  const _Line(this.name, this.image, this.variant, this.qty, this.total);
+  final String  name;
+  final String? image;
+  final String  variant;
+  final int     qty;
+  final int     total;
+}
+
+class _Title extends StatelessWidget {
+  const _Title(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(left: 2, bottom: 8),
+        child: Text(text,
+            style: const TextStyle(color: ShopColors.ink, fontSize: 16, fontWeight: FontWeight.w800)),
       );
-
-  Widget _deliveryFields(double s) {
-    final style = TextStyle(color: Colors.white, fontSize: 14.5 * s);
-    final gap   = SizedBox(height: 12 * s);
-    return Column(
-      children: [
-        TextFormField(
-          controller: _name,
-          style: style,
-          textCapitalization: TextCapitalization.words,
-          textInputAction: TextInputAction.next,
-          decoration: shopFieldDecoration(hint: 'Full name', icon: Icons.person_rounded),
-          validator: (v) {
-            final t = v?.trim() ?? '';
-            if (t.isEmpty) return 'Please enter your full name';
-            if (t.length < 3) return 'Name is too short';
-            return null;
-          },
-        ),
-        gap,
-        TextFormField(
-          controller: _phone,
-          style: style,
-          keyboardType: TextInputType.phone,
-          textInputAction: TextInputAction.next,
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-            LengthLimitingTextInputFormatter(11),
-          ],
-          decoration: shopFieldDecoration(hint: 'Phone (01XXXXXXXXX)', icon: Icons.phone_rounded),
-          validator: (v) {
-            final t = v?.trim() ?? '';
-            if (t.isEmpty) return 'Please enter your phone number';
-            if (!RegExp(r'^01[3-9]\d{8}$').hasMatch(t)) {
-              return 'Enter a valid 11-digit number starting with 01';
-            }
-            return null;
-          },
-        ),
-        gap,
-        DropdownButtonFormField<String>(
-          initialValue: _district,
-          isExpanded: true,
-          dropdownColor: const Color(0xFF1E1035),
-          menuMaxHeight: 360,
-          style: style,
-          iconEnabledColor: ShopColors.lavender,
-          decoration: shopFieldDecoration(hint: 'District', icon: Icons.location_city_rounded),
-          items: [
-            for (final d in kBdDistricts)
-              DropdownMenuItem(value: d, child: Text(d, style: style)),
-          ],
-          onChanged: (v) => setState(() {
-            _district = v;
-            // Convenience: Dhaka → inside Dhaka delivery.
-            _delivery = v == 'Dhaka' ? DeliveryOption.insideDhaka : DeliveryOption.outsideDhaka;
-          }),
-          validator: (v) => v == null ? 'Please select your district' : null,
-        ),
-        gap,
-        TextFormField(
-          controller: _area,
-          style: style,
-          textInputAction: TextInputAction.next,
-          decoration: shopFieldDecoration(hint: 'Area / Thana', icon: Icons.place_rounded),
-          validator: (v) => (v?.trim().isEmpty ?? true) ? 'Please enter your area' : null,
-        ),
-        gap,
-        TextFormField(
-          controller: _address,
-          style: style,
-          minLines: 2,
-          maxLines: 3,
-          textInputAction: TextInputAction.newline,
-          decoration: shopFieldDecoration(
-              hint: 'Full address (house, road, landmark)', icon: Icons.home_rounded),
-          validator: (v) {
-            final t = v?.trim() ?? '';
-            if (t.isEmpty) return 'Please enter your full address';
-            if (t.length < 8) return 'Please add a bit more detail';
-            return null;
-          },
-        ),
-        gap,
-        TextFormField(
-          controller: _note,
-          style: style,
-          maxLines: 2,
-          decoration: shopFieldDecoration(hint: 'Note (optional)', icon: Icons.sticky_note_2_rounded),
-        ),
-      ],
-    );
-  }
 }
 
-class _OptionCard extends StatelessWidget {
-  const _OptionCard({
-    required this.selected,
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    required this.onTap,
-  });
-
-  final bool         selected;
-  final String       title;
-  final String       subtitle;
-  final IconData     icon;
-  final VoidCallback onTap;
+class _SummaryLine extends StatelessWidget {
+  const _SummaryLine(this.l);
+  final _Line l;
 
   @override
-  Widget build(BuildContext context) {
-    final s = shopScale(context);
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.all(12 * s),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: selected ? const Color(0x664C1D95) : const Color(0x80150A2E),
-          border: Border.all(
-            color: selected ? ShopColors.violetHi : ShopColors.borderLo,
-            width: selected ? 1.6 : 1,
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: SizedBox(width: 46, height: 46, child: ProductImage(url: l.image, cacheWidth: 46, iconSize: 18)),
           ),
-          boxShadow: selected
-              ? [BoxShadow(color: ShopColors.violetHi.withValues(alpha: 0.35), blurRadius: 12)]
-              : null,
-        ),
-        child: Row(
-          children: [
-            Icon(icon, color: selected ? ShopColors.gold : ShopColors.lavender, size: 22 * s),
-            SizedBox(width: 8 * s),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(title,
-                        style: TextStyle(
-                            color: Colors.white, fontSize: 14 * s, fontWeight: FontWeight.w700)),
-                  ),
-                  SizedBox(height: 2 * s),
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(subtitle,
-                        style: TextStyle(color: ShopColors.muted, fontSize: 12 * s)),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(l.name, maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: ShopColors.ink, fontSize: 13.5, fontWeight: FontWeight.w600)),
+              Text([if (l.variant.isNotEmpty) l.variant, 'Qty: ${l.qty}'].join(' · '),
+                  maxLines: 1, overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: ShopColors.muted, fontSize: 12)),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Text(formatTaka(l.total),
+              style: const TextStyle(color: ShopColors.ink, fontSize: 13.5, fontWeight: FontWeight.w700)),
+        ]),
+      );
 }
 
-class _PaymentCard extends StatelessWidget {
-  const _PaymentCard({required this.method, required this.selected, required this.onTap});
-
-  final PaymentMethod method;
-  final bool          selected;
-  final VoidCallback  onTap;
+class _AmountRow extends StatelessWidget {
+  const _AmountRow(this.label, this.value, {this.bold = false});
+  final String label;
+  final String value;
+  final bool bold;
 
   @override
-  Widget build(BuildContext context) {
-    final s = shopScale(context);
-    final (String? asset, IconData icon, String sub) = switch (method) {
-      PaymentMethod.cashOnDelivery => (null, Icons.payments_rounded, 'Pay when you receive the parcel'),
-      PaymentMethod.bkash          => ('assets/images/bkash.png', Icons.account_balance_wallet_rounded, 'Pay with bKash'),
-      PaymentMethod.nagad          => ('assets/images/nagad.png', Icons.account_balance_wallet_rounded, 'Pay with Nagad'),
-    };
-    final fallback = Icon(icon, color: ShopColors.gold, size: 24 * s);
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: EdgeInsets.symmetric(horizontal: 14 * s, vertical: 12 * s),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(18),
-          color: selected ? const Color(0x664C1D95) : const Color(0x80150A2E),
-          border: Border.all(
-            color: selected ? ShopColors.violetHi : ShopColors.borderLo,
-            width: selected ? 1.6 : 1,
-          ),
-          boxShadow: selected
-              ? [BoxShadow(color: ShopColors.violetHi.withValues(alpha: 0.35), blurRadius: 12)]
-              : null,
-        ),
-        child: Row(
-          children: [
-            Container(
-              width: 44 * s, height: 44 * s,
-              padding: EdgeInsets.all(6 * s),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(12),
-                color: asset == null ? const Color(0x33FFC93C) : Colors.white,
-              ),
-              child: asset == null
-                  ? fallback
-                  : Image.asset(asset, fit: BoxFit.contain,
-                      errorBuilder: (_, __, ___) => fallback),
-            ),
-            SizedBox(width: 12 * s),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(method.label,
-                      style: TextStyle(color: Colors.white, fontSize: 15 * s, fontWeight: FontWeight.w700)),
-                  SizedBox(height: 2 * s),
-                  Text(sub, style: TextStyle(color: ShopColors.muted, fontSize: 12 * s)),
-                ],
-              ),
-            ),
-            Icon(
-              selected ? Icons.radio_button_checked_rounded : Icons.radio_button_off_rounded,
-              color: selected ? ShopColors.violetHi : ShopColors.muted,
-              size: 22 * s,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 2),
+        child: Row(children: [
+          Text(label, style: TextStyle(
+              color: bold ? ShopColors.ink : ShopColors.text,
+              fontSize: bold ? 16 : 14, fontWeight: bold ? FontWeight.w800 : FontWeight.w500)),
+          const Spacer(),
+          Text(value, style: TextStyle(
+              color: bold ? ShopColors.purple : ShopColors.ink,
+              fontSize: bold ? 18 : 14, fontWeight: bold ? FontWeight.w900 : FontWeight.w700)),
+        ]),
+      );
 }
-
-/// The 64 districts of Bangladesh.
-const kBdDistricts = <String>[
-  'Bagerhat', 'Bandarban', 'Barguna', 'Barishal', 'Bhola', 'Bogura',
-  'Brahmanbaria', 'Chandpur', 'Chapainawabganj', 'Chattogram', 'Chuadanga',
-  "Cox's Bazar", 'Cumilla', 'Dhaka', 'Dinajpur', 'Faridpur', 'Feni',
-  'Gaibandha', 'Gazipur', 'Gopalganj', 'Habiganj', 'Jamalpur', 'Jashore',
-  'Jhalokathi', 'Jhenaidah', 'Joypurhat', 'Khagrachhari', 'Khulna',
-  'Kishoreganj', 'Kurigram', 'Kushtia', 'Lakshmipur', 'Lalmonirhat',
-  'Madaripur', 'Magura', 'Manikganj', 'Meherpur', 'Moulvibazar',
-  'Munshiganj', 'Mymensingh', 'Naogaon', 'Narail', 'Narayanganj',
-  'Narsingdi', 'Natore', 'Netrokona', 'Nilphamari', 'Noakhali', 'Pabna',
-  'Panchagarh', 'Patuakhali', 'Pirojpur', 'Rajbari', 'Rajshahi',
-  'Rangamati', 'Rangpur', 'Satkhira', 'Shariatpur', 'Sherpur', 'Sirajganj',
-  'Sunamganj', 'Sylhet', 'Tangail', 'Thakurgaon',
-];

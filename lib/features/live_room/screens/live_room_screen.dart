@@ -4141,6 +4141,10 @@ import '../widgets/background_picker_panel.dart';
 import '../widgets/call_participants_overlay.dart';
 import '../widgets/video_layer.dart';
 import '../../../core/services/foreground_service.dart';
+import 'dart:io' show Platform;
+import '../../../core/constants/live_constants.dart';
+import '../../../core/models/realtime_event.dart';
+import '../../../core/services/live_link_handler.dart';
 
 class LiveRoomScreen extends StatefulWidget {
   final String  roomId;
@@ -4208,6 +4212,9 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
     super.initState();
     _bloc = context.read<LiveRoomBloc>();
     WidgetsBinding.instance.addObserver(this);
+    // live_stability_v2: notification taps / share links know a live is open
+    // (even with a chat screen on top) and whether I host it.
+    LiveLinkHandler.instance.registerLiveScreen(widget.roomId, widget.isHost);
 
     _bloc.onGlobalNotify = (data) {
       GlobalNotifyQueue.instance.enqueue(GlobalNotifyData.fromJson(data));
@@ -4239,6 +4246,7 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    LiveLinkHandler.instance.unregisterLiveScreen(widget.roomId); // live_stability_v2
     _bloc.onGlobalNotify = null;
 
     if (!widget.feedMode) {
@@ -4270,15 +4278,34 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final bloc = context.read<LiveRoomBloc>();
+    // live_stability_v2: every lifecycle state is handled explicitly and
+    // logged. inactive / hidden (notification shade, incoming-call banner,
+    // app switcher) change nothing — the live keeps running.
+    if (!bloc.isClosed) {
+      bloc.add(RealtimeEventReceived(RealtimeEvent(
+          type: '_app.lifecycle', data: {'state': state.name})));
+    }
+    if (state == AppLifecycleState.inactive || state == AppLifecycleState.hidden) {
+      return;
+    }
     if (state == AppLifecycleState.paused) {
       if (bloc.state.isHost) {
         bloc.add(SetHostBackgroundEvent(true));
       }
-      if (!bloc.state.isCameraOff) {
+      // live_stability_v2: Android keeps the camera running in the background
+      // (the foreground service has the camera type), so the stream state is
+      // kept as the user set it. If the OS takes the camera (a video call),
+      // the recovery restores it on resume. iOS (not shipped) or
+      // keepCameraInBackground=false → old behaviour: camera off now.
+      if (!bloc.state.isCameraOff &&
+          !(LiveConstants.keepCameraInBackground && Platform.isAndroid)) {
         bloc.add(ToggleCameraEvent());
         _cameraAutoOffByPause = true;   // ← এই off টা auto (call/background এর কারণে)
       }
     } else if (state == AppLifecycleState.resumed) {
+      if (bloc.state.isHost) {
+        bloc.add(SetHostBackgroundEvent(false)); // live_stability_v2
+      }
       bloc.realtime.forceReconnect();
       if (bloc.state.isHost) {
         bloc.add(VerifyRoomStillLiveEvent(widget.roomId));
@@ -4298,8 +4325,14 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
       }
       _cameraAutoOffByPause = false;
     } else if (state == AppLifecycleState.detached) {
+      // live_stability_v2: NOT endRoom any more (that ended the live for good,
+      // reopen impossible). The screen is being destroyed by the system; the
+      // server's grace logic decides. Stop what would keep a ghost live
+      // running: the isolate heartbeat, the RTC publish and the service.
       if (bloc.state.isHost) {
-        bloc.add(LeaveRoomEvent(widget.roomId));
+        LiveForegroundService.clearHostHeartbeat();
+        bloc.agora.leaveChannel();
+        LiveForegroundService.stop();
       }
     }
   }
@@ -4692,7 +4725,66 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
     );
   }
 
+  // live_stability: the room + a small non-blocking banner on top while MY
+  // socket is reconnecting, or (host) while a server-closed live is being
+  // recovered. Same look as the "Host reconnecting..." banner.
   Widget _buildRoom(BuildContext ctx, LiveRoomState state) {
+    // live_stability_v2: viewer "waiting for host" / "host away" / "host
+    // reconnecting" (the old host-reconnecting banner sits under the video),
+    // and "Reconnecting..." for my own RTC connection too.
+    final String? health = state.liveRecovering
+        ? 'Your live was disconnected. Reconnecting...'
+        : state.waitingForHost && !state.isHost
+            ? 'Host connection lost. Waiting for the host...'
+            : state.wsReconnecting || state.rtcReconnecting
+                ? 'Reconnecting...'
+                : state.hostReconnecting && !state.isHost
+                    ? 'Reconnecting host...'
+                    : state.hostAway && !state.isHost
+                        ? 'Host will be back soon'
+                        : null;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildRoomBody(ctx, state),
+        if (health != null)
+          Positioned(
+            top: MediaQuery.of(ctx).padding.top + 52,
+            left: 16, right: 16,
+            child: IgnorePointer(
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: Colors.black87,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 14, height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Color(0xFFFFD700)),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(health,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRoomBody(BuildContext ctx, LiveRoomState state) {
     return Stack(
       fit: StackFit.expand,
       children: [

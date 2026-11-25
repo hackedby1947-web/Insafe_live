@@ -1,194 +1,270 @@
-import 'dart:math';
+import 'dart:async';
 
 import '../models/shopping_models.dart';
 import 'shopping_repository.dart';
 
-/// In-memory mock data with a fake ~600 ms delay so loading states show.
-/// Orders placed in this session are kept in memory.
+/// In-memory data for design work and offline UI tests. The app uses
+/// [ApiShoppingRepository]; this one is never used in production.
 class MockShoppingRepository implements ShoppingRepository {
-  static const _delay = Duration(milliseconds: 600);
+  static const _delay = Duration(milliseconds: 450);
 
-  final List<Order> _orders = [];
-  final _rand = Random();
-
-  static const _categories = <ShoppingCategory>[
-    ShoppingCategory(id: 'fashion',     name: 'Fashion',     icon: '👗'),
-    ShoppingCategory(id: 'electronics', name: 'Electronics', icon: '🎧'),
-    ShoppingCategory(id: 'beauty',      name: 'Beauty',      icon: '💄'),
-    ShoppingCategory(id: 'home',        name: 'Home',        icon: '🏠'),
-    ShoppingCategory(id: 'gadgets',     name: 'Gadgets',     icon: '📱'),
+  final _categories = const [
+    ShopCategory(id: 1, name: 'Mobiles'),
+    ShopCategory(id: 2, name: 'Laptops'),
+    ShopCategory(id: 3, name: 'Fashion'),
+    ShopCategory(id: 4, name: 'Electronics'),
+    ShopCategory(id: 5, name: 'Home & Living'),
   ];
 
-  // Images left empty on purpose → widget placeholder.
-  static const _products = <Product>[
-    Product(
-      id: 'p1', name: 'Premium Cotton Panjabi — Royal Purple Edition',
-      description: 'Soft premium cotton panjabi with fine embroidery on the collar '
-          'and placket. Breathable fabric, perfect for Eid, weddings and festive '
-          'evenings. Regular fit, machine washable.',
-      price: 2490, discountPrice: 1890, images: ['', ''], category: 'fashion',
-      rating: 4.6, reviewCount: 128, stock: 24,
-      sizes: ['M', 'L', 'XL', 'XXL'], colors: ['Purple', 'Black', 'White'],
-    ),
-    Product(
-      id: 'p2', name: 'Women\'s Silk Saree with Golden Border',
-      description: 'Elegant silk saree with a rich golden border and a matching '
-          'blouse piece. Lightweight and comfortable for all-day wear.',
-      price: 4500, discountPrice: 3200, images: [''], category: 'fashion',
-      rating: 4.8, reviewCount: 86, stock: 9, colors: ['Red', 'Pink', 'Blue'],
-    ),
-    Product(
-      id: 'p3', name: 'Casual Sneakers — Lightweight Running Shoes',
-      description: 'Breathable mesh upper, cushioned sole and anti-slip grip. '
-          'Great for daily walks, gym and running.',
-      price: 1850, images: ['', ''], category: 'fashion',
-      rating: 4.3, reviewCount: 211, stock: 40, sizes: ['39', '40', '41', '42', '43'],
-    ),
-    Product(
-      id: 'p4', name: 'Wireless Bluetooth Earbuds Pro (ANC)',
-      description: 'Active noise cancellation, 30 hours total battery with the '
-          'charging case, low-latency game mode and IPX5 water resistance.',
-      price: 3990, discountPrice: 2490, images: ['', '', ''], category: 'electronics',
-      rating: 4.5, reviewCount: 342, stock: 18, colors: ['Black', 'White'],
-    ),
-    Product(
-      id: 'p5', name: 'Smart Watch with AMOLED Display',
-      description: '1.43" AMOLED display, heart-rate and SpO2 monitoring, 100+ '
-          'sport modes and up to 10 days of battery life.',
-      price: 5490, discountPrice: 4290, images: ['', ''], category: 'electronics',
-      rating: 4.4, reviewCount: 97, stock: 0, colors: ['Black', 'Silver'],
-    ),
-    Product(
-      id: 'p6', name: 'Portable Power Bank 20000mAh Fast Charge',
-      description: '22.5W fast charging, dual USB-A + USB-C output and a digital '
-          'battery display. Charges a phone 4–5 times.',
-      price: 1990, images: [''], category: 'electronics',
-      rating: 4.2, reviewCount: 158, stock: 55,
-    ),
-    Product(
-      id: 'p7', name: 'Matte Liquid Lipstick Set (6 Shades)',
-      description: 'Long-lasting, transfer-proof matte finish in six everyday '
-          'shades. Enriched with vitamin E.',
-      price: 1200, discountPrice: 799, images: [''], category: 'beauty',
-      rating: 4.7, reviewCount: 412, stock: 33,
-    ),
-    Product(
-      id: 'p8', name: 'Vitamin C Brightening Face Serum 30ml',
-      description: 'Brightens dull skin, evens tone and boosts hydration. '
-          'Suitable for all skin types.',
-      price: 950, images: ['', ''], category: 'beauty',
-      rating: 4.5, reviewCount: 265, stock: 70,
-    ),
-    Product(
-      id: 'p9', name: 'LED Ring Light 10" with Tripod Stand',
-      description: 'Three light modes with 10 brightness levels, phone holder and '
-          'an adjustable tripod — made for live streaming and selfies.',
-      price: 1650, discountPrice: 1290, images: ['', ''], category: 'home',
-      rating: 4.6, reviewCount: 189, stock: 21,
-    ),
-    Product(
-      id: 'p10', name: 'Aroma Diffuser with 7-Color Night Light',
-      description: 'Ultrasonic cool-mist diffuser, 300 ml tank, auto shut-off and '
-          'a soft color-changing light.',
-      price: 1450, images: [''], category: 'home',
-      rating: 4.1, reviewCount: 64, stock: 15, colors: ['Wood', 'White'],
-    ),
-    Product(
-      id: 'p11', name: 'Gaming Phone Cooler — Magnetic RGB',
-      description: 'Semiconductor cooling with a magnetic mount and RGB light; '
-          'keeps the phone cool during long games and lives.',
-      price: 1290, discountPrice: 990, images: [''], category: 'gadgets',
-      rating: 4.3, reviewCount: 143, stock: 28,
-    ),
-    Product(
-      id: 'p12', name: 'Mini Wireless Lavalier Microphone (Type-C)',
-      description: 'Clip-on wireless mic with noise reduction for clear voice in '
-          'live streams, vlogs and calls. Plug and play.',
-      price: 1890, discountPrice: 1490, images: ['', ''], category: 'gadgets',
-      rating: 4.6, reviewCount: 231, stock: 12,
-    ),
-  ];
+  late final List<Product> _products = List.generate(14, (i) {
+    const names = [
+      'Wireless Earbuds Bluetooth 5.3',
+      'Smart Watch Fitness Tracker',
+      'Running Shoes For Men',
+      'Ladies Handbag Fashion Bag',
+      'ব্লুটুথ স্পিকার মিনি পোর্টেবল',
+      'Gaming Mouse RGB 7200 DPI',
+    ];
+    final price = 999 + i * 250;
+    final variants = i % 3 == 2
+        ? [
+            for (final s in ['40', '41', '42'])
+              ProductVariant(id: i * 10 + s.hashCode % 7, size: s, color: 'White',
+                  colorHex: '#FFFFFF', price: price, stock: s == '42' ? 0 : 5),
+          ]
+        : [ProductVariant(id: i * 10, price: price, stock: i == 5 ? 0 : 8)];
+    return Product(
+      id: i + 1,
+      name: names[i % names.length],
+      price: price,
+      oldPrice: i % 4 == 3 ? null : price + 300 + i * 40,
+      ratingAvg: i % 5 == 4 ? 0 : 4.5,
+      ratingCount: i % 5 == 4 ? 0 : 1200 + i * 90,
+      inStock: variants.any((v) => v.inStock),
+      defaultVariantId: variants.length == 1 ? variants.first.id : null,
+      description: 'Demo product for the shopping design.',
+      variants: variants,
+      category: _categories[i % _categories.length],
+    );
+  });
+
+  final Set<int> _wish = {};
+  final List<CartLine> _cart = [];
+  final List<ShopOrder> _orders = [];
+  int _lineSeq = 1;
+
+  Product _withWish(Product p) => p.copyWith(isWishlisted: _wish.contains(p.id));
+
+  Paged<Product> _page(List<Product> all, int page) {
+    const per = 6;
+    final start = (page - 1) * per;
+    final items = all.skip(start).take(per).map(_withWish).toList();
+    return Paged(items, page: page, hasMore: start + per < all.length);
+  }
+
+  CartSnapshot _snapshot() {
+    final sub = _cart.fold<int>(0, (n, l) => n + l.lineTotal);
+    final fee = _cart.isEmpty ? 0 : 60;
+    return CartSnapshot(items: List.of(_cart), subtotal: sub, deliveryFee: fee, total: sub + fee);
+  }
 
   @override
-  Future<List<ShoppingCategory>> getCategories() async {
+  Future<List<ShopBanner>> banners() async {
+    await Future<void>.delayed(_delay);
+    return const [
+      ShopBanner(id: 1, title: 'Big Sale', subtitle: 'Up to 70% OFF\nShop More, Save More!'),
+      ShopBanner(id: 2, title: 'New Arrivals', subtitle: 'Fresh picks every week'),
+    ];
+  }
+
+  @override
+  Future<List<ShopCategory>> categories() async {
     await Future<void>.delayed(_delay);
     return _categories;
   }
 
   @override
-  Future<List<Product>> getProducts({String? categoryId}) async {
+  Future<Paged<Product>> products({int? categoryId, String? query, String sort = 'newest', int page = 1}) async {
     await Future<void>.delayed(_delay);
-    if (categoryId == null) return _products;
-    return _products.where((p) => p.category == categoryId).toList();
+    var all = _products.where((p) =>
+        (categoryId == null || p.category?.id == categoryId) &&
+        (query == null || p.name.toLowerCase().contains(query.toLowerCase()))).toList();
+    if (sort == 'price_asc') all.sort((a, b) => a.price.compareTo(b.price));
+    if (sort == 'price_desc') all.sort((a, b) => b.price.compareTo(a.price));
+    return _page(all, page);
   }
 
   @override
-  Future<Product?> getProductById(String id) async {
+  Future<Paged<Product>> bestSelling({int page = 1}) async {
     await Future<void>.delayed(_delay);
-    for (final p in _products) {
-      if (p.id == id) return p;
+    return _page(_products, page);
+  }
+
+  @override
+  Future<Product> product(int id) async {
+    await Future<void>.delayed(_delay);
+    final p = _products.where((p) => p.id == id).firstOrNull;
+    if (p == null) throw const ShopException(ShopErrorKind.notFound, 'Product not found');
+    return _withWish(p);
+  }
+
+  @override
+  Future<Paged<Product>> wishlist({int page = 1}) async {
+    await Future<void>.delayed(_delay);
+    return _page(_products.where((p) => _wish.contains(p.id)).toList(), page);
+  }
+
+  @override
+  Future<bool> toggleWishlist(int productId) async {
+    await Future<void>.delayed(_delay);
+    if (!_wish.remove(productId)) _wish.add(productId);
+    return _wish.contains(productId);
+  }
+
+  @override
+  Future<CartSnapshot> cart() async {
+    await Future<void>.delayed(_delay);
+    return _snapshot();
+  }
+
+  @override
+  Future<CartSnapshot> addToCart({required int productId, required int variantId, required int qty}) async {
+    await Future<void>.delayed(_delay);
+    final p = _products.firstWhere((p) => p.id == productId);
+    final v = p.variants.firstWhere((v) => v.id == variantId);
+    final i = _cart.indexWhere((l) => l.variantId == variantId);
+    final newQty = (i == -1 ? 0 : _cart[i].qty) + qty;
+    if (newQty > v.stock) {
+      throw ShopException(ShopErrorKind.outOfStock, 'Only ${v.stock} left of ${p.name}',
+          outOfStock: [OutOfStockItem(name: p.name, available: v.stock)]);
     }
-    return null;
-  }
-
-  @override
-  int deliveryCharge(DeliveryOption option) =>
-      option == DeliveryOption.insideDhaka ? 70 : 130;
-
-  @override
-  Future<Order> placeOrder(OrderRequest request) async {
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    final subtotal = request.items.fold<int>(0, (n, i) => n + i.lineTotal);
-    final order = Order(
-      id: 'ORD-${DateTime.now().millisecondsSinceEpoch % 1000000}'
-          '${_rand.nextInt(90) + 10}',
-      items:          List.unmodifiable(request.items),
-      subtotal:       subtotal,
-      deliveryCharge: deliveryCharge(request.delivery),
-      customer:       request.customer,
-      delivery:       request.delivery,
-      paymentMethod:  request.paymentMethod,
-      status:         OrderStatus.pending,
-      createdAt:      DateTime.now(),
+    final line = CartLine(
+      id: i == -1 ? _lineSeq++ : _cart[i].id, productId: p.id, name: p.name,
+      imageUrl: p.imageUrl, variantId: v.id, size: v.size, color: v.color, qty: newQty,
+      unitPrice: v.price, lineTotal: v.price * newQty, availableStock: v.stock, isAvailable: true,
     );
-    _orders.insert(0, order);
-    return order;
+    if (i == -1) { _cart.add(line); } else { _cart[i] = line; }
+    return _snapshot();
   }
 
   @override
-  Future<List<Order>> getMyOrders() async {
+  Future<CartSnapshot> updateCartQty(int lineId, int qty) async {
     await Future<void>.delayed(_delay);
-    return [..._orders, ..._sampleOrders()];
+    final i = _cart.indexWhere((l) => l.id == lineId);
+    if (i != -1) {
+      final l = _cart[i];
+      _cart[i] = CartLine(
+        id: l.id, productId: l.productId, name: l.name, imageUrl: l.imageUrl,
+        variantId: l.variantId, size: l.size, color: l.color, qty: qty,
+        unitPrice: l.unitPrice, lineTotal: l.unitPrice * qty,
+        availableStock: l.availableStock, isAvailable: l.isAvailable,
+      );
+    }
+    return _snapshot();
   }
 
-  /// A few older sample orders so every status chip can be seen.
-  List<Order> _sampleOrders() {
-    const customer = CustomerInfo(
-      fullName: 'Sample Customer', phone: '01700000000',
-      district: 'Dhaka', area: 'Dhanmondi', address: 'House 12, Road 5',
+  @override
+  Future<CartSnapshot> removeCartLine(int lineId) async {
+    await Future<void>.delayed(_delay);
+    _cart.removeWhere((l) => l.id == lineId);
+    return _snapshot();
+  }
+
+  @override
+  Future<CartSnapshot> clearCart() async {
+    await Future<void>.delayed(_delay);
+    _cart.clear();
+    return _snapshot();
+  }
+
+  @override
+  Future<ShopOrder> placeOrder(PlaceOrderRequest r) async {
+    await Future<void>.delayed(_delay * 2);
+    final items = r.buyNow != null
+        ? r.buyNow!.map((l) => OrderItem(name: l.product.name, size: l.variant.size,
+            color: l.variant.color, qty: l.qty, unitPrice: l.variant.price, lineTotal: l.lineTotal)).toList()
+        : _cart.map((l) => OrderItem(name: l.name, size: l.size, color: l.color,
+            qty: l.qty, unitPrice: l.unitPrice, lineTotal: l.lineTotal)).toList();
+    final sub = items.fold<int>(0, (n, i) => n + i.lineTotal);
+    final now = DateTime.now();
+    final o = ShopOrder(
+      orderNo: 'SH-DEMO-${_orders.length + 1}', status: OrderStatus.pending,
+      subtotal: sub, deliveryFee: 60, total: sub + 60,
+      itemCount: items.fold(0, (n, i) => n + i.qty), placedAt: now, canCancel: true,
+      customerName: r.address.fullName, phone: r.address.phone, division: r.address.division,
+      district: r.address.district, area: r.address.area, addressLine: r.address.addressLine,
+      note: r.address.note, items: items,
+      logs: [OrderStatusLog(status: OrderStatus.pending, at: now)],
     );
-    Order o(String id, int days, OrderStatus st, List<CartItem> items) => Order(
-          id: id,
-          items: items,
-          subtotal: items.fold(0, (n, i) => n + i.lineTotal),
-          deliveryCharge: 70,
-          customer: customer,
-          delivery: DeliveryOption.insideDhaka,
-          paymentMethod: PaymentMethod.cashOnDelivery,
-          status: st,
-          createdAt: DateTime.now().subtract(Duration(days: days)),
-        );
-    return [
-      o('ORD-482910', 2, OrderStatus.confirmed,
-          [CartItem(product: _products[3], quantity: 1, color: 'Black')]),
-      o('ORD-473305', 6, OrderStatus.shipped,
-          [CartItem(product: _products[6], quantity: 2)]),
-      o('ORD-461127', 14, OrderStatus.delivered, [
-        CartItem(product: _products[0], quantity: 1, size: 'L', color: 'Purple'),
-        CartItem(product: _products[8], quantity: 1),
-      ]),
-      o('ORD-450086', 30, OrderStatus.cancelled,
-          [CartItem(product: _products[10], quantity: 1)]),
-    ];
+    _orders.insert(0, o);
+    if (r.buyNow == null) _cart.clear();
+    return o;
+  }
+
+  @override
+  Future<Paged<ShopOrder>> myOrders({int page = 1}) async {
+    await Future<void>.delayed(_delay);
+    return Paged(List.of(_orders), page: 1, hasMore: false);
+  }
+
+  @override
+  Future<ShopOrder> order(String orderNo) async {
+    await Future<void>.delayed(_delay);
+    return _orders.firstWhere((o) => o.orderNo == orderNo,
+        orElse: () => throw const ShopException(ShopErrorKind.notFound, 'Order not found'));
+  }
+
+  @override
+  Future<ShopOrder> cancelOrder(String orderNo) async {
+    await Future<void>.delayed(_delay);
+    final i = _orders.indexWhere((o) => o.orderNo == orderNo);
+    final o = _orders[i];
+    final c = ShopOrder(
+      orderNo: o.orderNo, status: OrderStatus.cancelled, subtotal: o.subtotal,
+      deliveryFee: o.deliveryFee, total: o.total, itemCount: o.itemCount, placedAt: o.placedAt,
+      customerName: o.customerName, phone: o.phone, division: o.division, district: o.district,
+      area: o.area, addressLine: o.addressLine, note: o.note, items: o.items,
+      logs: [...o.logs, OrderStatusLog(status: OrderStatus.cancelled, at: DateTime.now())],
+    );
+    _orders[i] = c;
+    return c;
+  }
+
+  // ── Reviews (demo) ───────────────────────────────────────────────────────
+
+  final List<ShopReview> _reviews = [
+    ShopReview(id: 1, rating: 5, userName: 'রহিম Uddin', comment: 'খুব সুন্দর, ছবির মতোই এসেছে 😍',
+        createdAt: DateTime(2026, 11, 10)),
+    ShopReview(id: 2, rating: 4, userName: 'Nusrat', comment: 'Good quality, delivery was fast.',
+        createdAt: DateTime(2026, 11, 8)),
+  ];
+
+  @override
+  Future<Paged<ShopReview>> productReviews(int productId, {int page = 1}) async {
+    await Future<void>.delayed(_delay);
+    return Paged(page == 1 ? List.of(_reviews) : const [], page: page, hasMore: false);
+  }
+
+  @override
+  Future<RatingSummary> ratingSummary(int productId) async {
+    await Future<void>.delayed(_delay);
+    final stars = {for (var s = 1; s <= 5; s++) s: _reviews.where((r) => r.rating == s).length};
+    final n = _reviews.length;
+    final avg = n == 0 ? 0.0 : _reviews.fold<int>(0, (a, r) => a + r.rating) / n;
+    return RatingSummary(average: double.parse(avg.toStringAsFixed(1)), count: n, stars: stars);
+  }
+
+  @override
+  Future<ShopReview> createReview({
+    required int orderItemId,
+    required int rating,
+    String? comment,
+    List<String> imagePaths = const [],
+  }) async {
+    await Future<void>.delayed(_delay * 2);
+    final r = ShopReview(id: _reviews.length + 1, rating: rating, comment: comment,
+        userName: 'You', createdAt: DateTime.now());
+    _reviews.insert(0, r);
+    return r;
   }
 }
