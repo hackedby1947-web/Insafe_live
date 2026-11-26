@@ -26,6 +26,8 @@ class LiveControls extends StatefulWidget {
   final VoidCallback? onJoinCall;
   final VoidCallback? onLeaveCall;
   final bool          joinCallPending;
+  /// reconnect_chat_fix: request on its way, server confirmation not yet here
+  final bool          joinCallSending;
   final VoidCallback? onGames;
   final VoidCallback? onToggleChat;
   final bool          chatVisible;
@@ -46,6 +48,8 @@ class LiveControls extends StatefulWidget {
   final VoidCallback? onIncreaseSeatCount;  // 4. Increase seat count (host, audio board)
   final int           seatCount;            // 4. Current seat count
   final bool          isAudioBoard;         // used for audio board specific features
+  final VoidCallback? onBannedList;         // audio_board_v3: host / admins
+  final VoidCallback? onCancelJoinCall;     // seat_call_fix_v1: tap "Pending…" = cancel
 
   const LiveControls({
     super.key,
@@ -71,6 +75,7 @@ class LiveControls extends StatefulWidget {
     this.onJoinCall,
     this.onLeaveCall,
     this.joinCallPending = false,
+    this.joinCallSending = false,
     this.onGames,
     this.onToggleChat,
     this.chatVisible = true,
@@ -89,6 +94,8 @@ class LiveControls extends StatefulWidget {
     this.onIncreaseSeatCount,
     this.seatCount          = 8,
     this.isAudioBoard       = false,
+    this.onBannedList,
+    this.onCancelJoinCall,
   });
 
   @override
@@ -211,8 +218,12 @@ class _LiveControlsState extends State<LiveControls>
               // Join Call (viewer)
               if (!widget.isHost && (widget.onJoinCall != null || widget.joinCallPending))
                 _RoundBtn(
-                  label: widget.joinCallPending ? 'Pending…' : 'Join Call',
-                  onTap: widget.joinCallPending ? () {} : (widget.onJoinCall ?? () {}),
+                  label: widget.joinCallPending
+                      ? (widget.joinCallSending ? 'Sending…' : 'Pending…')
+                      : 'Join Call',
+                  onTap: widget.joinCallPending
+                      ? (widget.onCancelJoinCall ?? () {})
+                      : (widget.onJoinCall ?? () {}),
                   gradient: widget.joinCallPending ? _kGradAmber : _kGradTeal,
                   glow: widget.joinCallPending ? const Color(0xFFFFB300) : const Color(0xFF14C79A),
                   child: Icon(
@@ -492,6 +503,24 @@ class _ExpandedTray extends StatelessWidget {
         onTap:  () { onClose(); ctrl.onAutoJoinToggle!(); },
         color:  ctrl.autoJoinEnabled ? const Color(0xFF1DD1A1) : null,
         filled: ctrl.autoJoinEnabled,
+      ));
+    }
+
+    // ── audio_board_v3: banned list (host / admins) and music (seated admin) ─
+    if (ctrl.onBannedList != null) {
+      add(_Btn(
+        icon:  Icons.block_rounded,
+        label: 'Banned',
+        onTap: () { onClose(); ctrl.onBannedList!(); },
+        color: const Color(0xFFE74C3C),
+      ));
+    }
+    if (!ctrl.isHost && ctrl.onMusic != null) {
+      add(_Btn(
+        icon:  Icons.music_note_rounded,
+        label: 'Music',
+        onTap: () { onClose(); ctrl.onMusic!(); },
+        color: const Color(0xFF546DE5),
       ));
     }
 

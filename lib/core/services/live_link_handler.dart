@@ -175,10 +175,13 @@ class LiveLinkHandler {
         if (room == null) error = 'This live has ended';
       } on DioException catch (e) {
         final code = e.response?.statusCode;
+        final body = e.response?.data; // audio_board_v3: session ban
         error = code == 404
             ? 'This live has ended'
             : code == 403
-                ? "You can't join this live."
+                ? (body is Map && body['code'] == 'room_banned'
+                    ? 'You cannot join this room'
+                    : "You can't join this live.")
                 : "Couldn't open this live. Check your internet and try again.";
       } on TimeoutException {
         error = "Couldn't open this live. Check your internet and try again.";

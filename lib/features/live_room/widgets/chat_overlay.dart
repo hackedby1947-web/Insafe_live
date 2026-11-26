@@ -253,6 +253,14 @@ class _Bubble extends StatelessWidget {
                             color: Colors.white, fontSize: 14.5, height: 1.25,
                             shadows: [Shadow(color: Colors.black45, blurRadius: 3)],
                           )),
+                      // reconnect_chat_fix: small send status of my own message
+                      if (msg.sendStatus != null)
+                        Text(msg.sendStatus == 'failed' ? 'Not sent' : 'Sending…',
+                            style: TextStyle(
+                              color: msg.sendStatus == 'failed'
+                                  ? const Color(0xFFFF8A80) : Colors.white60,
+                              fontSize: 11, height: 1.2,
+                            )),
                     ],
                   ),
                 ),

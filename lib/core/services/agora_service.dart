@@ -50,6 +50,8 @@ class AgoraService {
   ValueChanged<int>?    onUserOffline;
   void Function(int uid, bool muted)? onRemoteVideoMuted;
   ValueChanged<int>?    onUserSpeaking;
+  /// board_join_fix: a remote uid publishes audio (a broadcaster, not just present).
+  ValueChanged<int>?    onRemotePublishing;
   VoidCallback?         onJoinedChannel;
   ValueChanged<String>? onError;
 
@@ -70,6 +72,19 @@ class AgoraService {
   /// Last local audio / video capture state.
   LocalAudioStreamState localAudioState = LocalAudioStreamState.localAudioStreamStateStopped;
   LocalVideoStreamState localVideoState = LocalVideoStreamState.localVideoStreamStateStopped;
+
+  // audio_board_v3 ───────────────────────────────────────────────────────────
+  /// Music file state (playing / paused / stopped / failed).
+  void Function(AudioMixingStateType state, AudioMixingReasonType reason)? onMixingState;
+  /// Microphone volume 0–100 (the "Microphone" slider; mic on = this gain).
+  int _micVolume = 100;
+  /// Muted by the host / an admin: NOTHING is published (mic and music),
+  /// whatever the user taps.
+  bool _serverMuted = false;
+  bool get serverMuted => _serverMuted;
+  /// The music scenario is active (audio rooms switch Chatroom → GameStreaming
+  /// while music plays: Chatroom turns on DTX, which cuts music).
+  bool _musicScenario = false;
 
   // Last join parameters, for a full re-join of the same channel.
   int  _lastUid    = 0;
@@ -172,6 +187,7 @@ class AgoraService {
 
         onAudioMixingStateChanged: (state, reason) {
           debugPrint('[Agora] mixing state=$state reason=$reason');
+          onMixingState?.call(state, reason); // audio_board_v3: music player
         },
 
         onUserJoined: (connection, remoteUid, elapsed) {
@@ -184,6 +200,16 @@ class AgoraService {
           if (connection.channelId != _channelId) return; // old room event
           debugPrint('[Agora] Remote left: $remoteUid');
           onUserOffline?.call(remoteUid);
+        },
+
+        // board_join_fix: a remote user really PUBLISHES audio. (voxa reports
+        // onUserJoined for every participant, audience included — that is
+        // presence, not publishing.)
+        onRemoteAudioStateChanged: (connection, remoteUid, state, reason, elapsed) {
+          if (connection.channelId != _channelId) return; // old room event
+          if (state == RemoteAudioState.remoteAudioStateDecoding) {
+            onRemotePublishing?.call(remoteUid);
+          }
         },
 
         onRemoteVideoStateChanged:
@@ -443,14 +469,58 @@ class AgoraService {
     _micMuted = muted;
     final e = _engine;
     if (e == null) return;
+    if (_serverMuted) {
+      // audio_board_v3: muted by host/admin → nothing goes out (mic + music)
+      await e.muteLocalAudioStream(true);
+      return;
+    }
     if (_audioMixing) {
       // While music plays: keep the track published, only silence the mic
       await e.muteLocalAudioStream(false);
-      await e.adjustRecordingSignalVolume(muted ? 0 : 100);
+      await e.adjustRecordingSignalVolume(muted ? 0 : _micVolume);
     } else {
       await e.muteLocalAudioStream(muted);
-      await e.adjustRecordingSignalVolume(100);
+      await e.adjustRecordingSignalVolume(_micVolume);
     }
+  }
+
+  // ── audio_board_v3: mute by host/admin, volumes, listener-side mute ───────
+
+  /// Muted by the host / an admin: stop publishing everything. Unmuting
+  /// does NOT switch the mic on — the user's own mute state stays.
+  Future<void> setServerMuted(bool muted) async {
+    _serverMuted = muted;
+    final e = _engine;
+    if (e == null) return;
+    if (muted) {
+      await e.muteLocalAudioStream(true);
+    } else {
+      await muteLocalAudio(_micMuted); // back to the user's own choice
+    }
+  }
+
+  /// Microphone volume 0–100 (applied while the mic is on).
+  Future<void> setMicVolume(int volume) async {
+    _micVolume = volume.clamp(0, 100);
+    final e = _engine;
+    if (e == null || _micMuted || _serverMuted) return;
+    await e.adjustRecordingSignalVolume(_micVolume);
+  }
+
+  /// Music volume 0–100 for both the listeners and the local playout.
+  Future<void> setMusicVolume(int volume) async {
+    await _engine?.adjustAudioMixingVolume(volume.clamp(0, 100));
+  }
+
+  Future<int> musicDurationMs() async => await _engine?.getAudioMixingDuration() ?? 0;
+  Future<int> musicPositionMs() async => await _engine?.getAudioMixingCurrentPosition() ?? 0;
+  Future<void> seekMusic(int ms) async => _engine?.setAudioMixingPosition(ms);
+
+  /// Listener side backstop: silence a user muted by the host/admin even if
+  /// his own app ignores the flag (RTC cannot mute a remote user server-side).
+  Future<void> setRemoteAudioMuted(int uid, bool muted) async {
+    if (_engine == null || uid <= 0) return;
+    await _engine!.muteRemoteAudioStream(uid: uid, mute: muted);
   }
 
   Future<void> muteLocalVideo(bool muted) async {
@@ -605,17 +675,37 @@ class AgoraService {
     _audioMixing = true;
     final e = _engine;
     if (e == null) return;
+    // audio_board_v3: audio rooms use the Chatroom scenario, which turns on
+    // DTX (the encoder drops "quiet" frames — that cuts music). While music
+    // plays, use the music scenario (no DTX, 128 kbps stereo profile is
+    // already set), and restore Chatroom when it stops.
+    if (_modeVideo == false && !_musicScenario) {
+      try {
+        await e.setAudioScenario(AudioScenarioType.audioScenarioGameStreaming);
+        _musicScenario = true;
+      } catch (_) {}
+    }
     final r = await e.startAudioMixing(
       filePath: filePath,
       loopback: false, // false = audience hears it
       cycle:    1,
     );
     // debugPrint('[Agora] startAudioMixing result=$r');
-    if (_micMuted) {
+    if (_serverMuted) {
+      await e.muteLocalAudioStream(true); // muted by host/admin: music too
+    } else if (_micMuted) {
       // keep track published so the song reaches viewers, mic itself silent
       await e.muteLocalAudioStream(false);
       await e.adjustRecordingSignalVolume(0);
     }
+  }
+
+  Future<void> _restoreChatScenario() async {
+    if (!_musicScenario) return;
+    _musicScenario = false;
+    try {
+      await _engine?.setAudioScenario(AudioScenarioType.audioScenarioChatroom);
+    } catch (_) {}
   }
 
   Future<void> pauseAudioMix() async {
@@ -630,9 +720,10 @@ class AgoraService {
     _audioMixing = false;
     await _engine?.stopAudioMixing();
     if (_micMuted) {
-      await _engine?.adjustRecordingSignalVolume(100);
+      await _engine?.adjustRecordingSignalVolume(_micVolume);
       await _engine?.muteLocalAudioStream(true);
     }
+    await _restoreChatScenario(); // audio_board_v3
   }
 
   // ── PK opponent stream — second Agora engine ───────────────────────────────
@@ -847,6 +938,10 @@ class AgoraService {
           try { await engine.stopAudioMixing(); } catch (_) {}
           _audioMixing = false;
         }
+        // audio_board_v3: the next room starts without a host/admin mute and
+        // with the normal audio-room scenario.
+        _serverMuted = false;
+        await _restoreChatScenario();
         if (_micMuted) {
           // restore mic volume so the next room does not start silent
           try { await engine.adjustRecordingSignalVolume(100); } catch (_) {}

@@ -10,39 +10,24 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="0accd4d6-7f82-4446-9ff3-0a3889bbbf6d" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.idea/caches/deviceStreaming.xml" beforeDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/core/api/room_api.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/api/room_api.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/core/constants/api_constants.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/constants/api_constants.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/AndroidManifest.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/android/app/src/main/kotlin/com/example/kinglive/MainActivity.kt" beforeDir="false" afterPath="$PROJECT_DIR$/android/app/src/main/kotlin/com/example/kinglive/MainActivity.kt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/constants/live_constants.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/constants/live_constants.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/core/models/chat_message.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/models/chat_message.dart" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/lib/core/services/agora_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/agora_service.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/core/services/foreground_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/foreground_service.dart" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/lib/core/services/live_link_handler.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/live_link_handler.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/core/services/push_notification_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/push_notification_service.dart" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/lib/core/services/realtime_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/core/services/realtime_service.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/home/screens/home_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/home/screens/home_screen.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/auth/bloc/auth_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/auth/bloc/auth_bloc.dart" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_bloc.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_event.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_event.dart" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_state.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/bloc/live_room_state.dart" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/lib/features/live_room/screens/live_room_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/screens/live_room_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/bloc/cart_bloc.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/bloc/cart_bloc.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/data/mock_shopping_repository.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/data/mock_shopping_repository.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/data/shopping_repository.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/data/shopping_repository.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/models/shopping_models.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/models/shopping_models.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/cart_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/cart_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/checkout_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/checkout_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/my_orders_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/my_orders_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/order_details_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/order_details_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/order_success_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/order_success_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/product_details_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/product_details_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/screens/shopping_home_screen.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/screens/shopping_home_screen.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/shopping_routes.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/shopping_routes.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/shopping_theme.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/shopping_theme.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/glass_card.dart" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/gradient_button.dart" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/price_text.dart" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/product_card.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/widgets/product_card.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/product_image.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/widgets/product_image.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/promo_banner.dart" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/lib/features/shopping/widgets/small_widgets.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/shopping/widgets/small_widgets.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/pubspec.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/pubspec.yaml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/audio_seat_board.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/audio_seat_board.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlay.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlay.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/live_controls.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/live_controls.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/lib/features/live_room/widgets/seat_request_dialog.dart" beforeDir="false" afterPath="$PROJECT_DIR$/lib/features/live_room/widgets/seat_request_dialog.dart" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -141,12 +126,12 @@
         </line-breakpoint>
         <line-breakpoint enabled="true" type="Dart">
           <url>file://$PROJECT_DIR$/lib/features/live_room/widgets/live_controls.dart</url>
-          <line>769</line>
+          <line>798</line>
           <option name="timeStamp" value="5" />
         </line-breakpoint>
         <line-breakpoint enabled="true" type="Dart">
           <url>file://$PROJECT_DIR$/lib/features/live_room/widgets/chat_overlay.dart</url>
-          <line>450</line>
+          <line>458</line>
           <option name="timeStamp" value="8" />
         </line-breakpoint>
         <line-breakpoint enabled="true" type="Dart">

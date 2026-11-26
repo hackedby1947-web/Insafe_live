@@ -37,6 +37,21 @@ class RealtimeService {
   /// carries in_call=true so the server can restore the guest's call place.
   bool rejoinInCall = false;
 
+  // reconnect_chat_fix: ONE active socket. Every connect attempt gets a new
+  // generation; callbacks of an older socket / attempt are ignored, so a late
+  // close of the old socket can never mark the new one as disconnected.
+  int       _connGen        = 0;
+  DateTime? _connectStartedAt;
+  // room.join must be answered (room.join_ack / room.state / a refusal) in
+  // LiveConstants.wsJoinWatchdog, else the socket is rebuilt with backoff.
+  Timer?    _joinWatchdog;
+  int       _joinFails      = 0;
+  bool      _joinConfirmed  = false;
+  Timer?    _healthTimer;
+
+  /// true once the server answered the room.join of the current socket.
+  bool get joinConfirmed => _joinConfirmed;
+
   final FlutterSecureStorage _storage;
 
   WebSocketChannel? _channel;
@@ -66,6 +81,26 @@ class RealtimeService {
         if (online && !_intentionalDisconnect) forceReconnect();
       });
     } catch (_) {}
+    // reconnect_chat_fix: health watchdog — in a room, a socket that is down
+    // with no reconnect planned, or a connect attempt that hangs, is restarted.
+    _healthTimer = Timer.periodic(LiveConstants.wsWatchdog, (_) => _healthCheck());
+  }
+
+  void _healthCheck() {
+    if (_intentionalDisconnect || _currentRoomId == null) return;
+    final started = _connectStartedAt;
+    if (_connecting != null && started != null &&
+        DateTime.now().difference(started) > LiveConstants.wsConnectStuckAfter) {
+      liveHealthLog('watchdog: connect attempt hangs → new attempt');
+      _connGen++;          // the hanging attempt is ignored from now on
+      _connecting = null;
+      connect();
+      return;
+    }
+    if (!_isConnected && _connecting == null && _reconnectTimer == null) {
+      liveHealthLog('watchdog: socket down and no reconnect planned → reconnect');
+      connect();
+    }
   }
 
   Stream<RealtimeEvent> get events      => _controller.stream;
@@ -82,9 +117,14 @@ class RealtimeService {
   Future<void> connect() => _connecting ??= _doConnect().whenComplete(() => _connecting = null);
 
   Future<void> _doConnect() async {
+    // reconnect_chat_fix: this attempt's generation (see _connGen).
+    final gen = ++_connGen;
+    _connectStartedAt = DateTime.now();
     await _cleanUp();
+    if (gen != _connGen) return;
 
     final token = await _storage.read(key: 'auth_token');
+    if (gen != _connGen) return;
     if (token == null) {
       debugPrint('[WS] No token — skip connect');
       return;
@@ -93,28 +133,37 @@ class RealtimeService {
     _intentionalDisconnect = false;
     _cleaning              = false;
 
+    WebSocketChannel? ch;
     try {
       final uri = Uri.parse('${ApiConstants.wsUrl}?token=$token');
       debugPrint('[WS] Connecting → ${ApiConstants.wsUrl}'); // token not logged
 
-      _channel = WebSocketChannel.connect(uri);
+      ch = WebSocketChannel.connect(uri);
+      _channel = ch;
 
       // Wait for actual handshake
-      await _channel!.ready.timeout(
+      await ch.ready.timeout(
         _connectTimeout,
         onTimeout: () => throw TimeoutException('WS handshake timed out'),
       );
+      if (gen != _connGen) {
+        // A newer attempt took over while this one waited → drop this socket.
+        _closeQuietly(ch);
+        return;
+      }
 
       _isConnected = true;
       _retryCount  = 0;
       _socketGen++; // live_stability_v2: new socket → a re-join is allowed again
+      _joinConfirmed = false;
       _lastServerMessageAt = DateTime.now();
-      liveHealthLog('socket connected (room=${_currentRoomId ?? "-"})');
+      liveHealthLog('socket connected gen=$gen (room=${_currentRoomId ?? "-"})');
 
-      _sub = _channel!.stream.listen(
-        _onMessage,
-        onError: _onError,
-        onDone:  _onDone,
+      // reconnect_chat_fix: callbacks only count for THIS socket.
+      _sub = ch.stream.listen(
+        (m) { if (gen == _connGen) _onMessage(m); },
+        onError: (Object e) { if (gen == _connGen) _onError(e); },
+        onDone:  () { if (gen == _connGen) _onDone(); },
         cancelOnError: false,
       );
 
@@ -127,7 +176,7 @@ class RealtimeService {
       // Without this, users reconnect to WS but stay invisible in the room
       if (_currentRoomId != null) {
         await Future.delayed(const Duration(milliseconds: 300));
-        if (_isConnected) {
+        if (_isConnected && gen == _connGen && _currentRoomId != null) {
           debugPrint('[WS] Auto-rejoining room $_currentRoomId after reconnect');
           liveHealthLog('room re-join after reconnect → $_currentRoomId');
           _sendJoin(_currentRoomId!);
@@ -136,13 +185,28 @@ class RealtimeService {
 
     } on TimeoutException catch (e) {
       debugPrint('[WS] Timeout: $e');
+      if (gen != _connGen) return;
       _isConnected = false;
+      if (ch != null) _closeQuietly(ch);
+      if (identical(_channel, ch)) _channel = null;
       _scheduleReconnect();
     } catch (e) {
       debugPrint('[WS] Connect error: $e');
+      if (gen != _connGen) return;
       _isConnected = false;
+      if (ch != null) _closeQuietly(ch);
+      if (identical(_channel, ch)) _channel = null;
       _scheduleReconnect();
     }
+  }
+
+  /// reconnect_chat_fix: close a socket WITHOUT waiting for it. On a dead
+  /// (half-open) network the close handshake can hang for minutes — awaiting
+  /// it blocked every reconnect ("Reconnecting..." forever).
+  void _closeQuietly(WebSocketChannel ch) {
+    try {
+      ch.sink.close().timeout(const Duration(seconds: 2), onTimeout: () {}).catchError((_) {});
+    } catch (_) {}
   }
 
   /// Called after login/register — always fresh connection, no room rejoin
@@ -193,6 +257,7 @@ class RealtimeService {
   void disconnect() {
     _intentionalDisconnect = true;
     _currentRoomId         = null;
+    _connGen++; // reconnect_chat_fix: an attempt in flight is dropped
     _cleanUp();
   }
 
@@ -226,6 +291,37 @@ class RealtimeService {
       'room_id': roomId,
       if (rejoinInCall) 'in_call': true,
     });
+    // reconnect_chat_fix: the join must be answered, else rebuild the socket.
+    _joinWatchdog?.cancel();
+    final gen = _connGen;
+    _joinWatchdog = Timer(LiveConstants.wsJoinWatchdog, () {
+      _joinWatchdog = null;
+      if (gen != _connGen || _joinConfirmed || _intentionalDisconnect) return;
+      if (_currentRoomId != roomId) return;
+      _joinFails++;
+      const steps = LiveConstants.wsBackoffSeconds;
+      final base  = steps[math.min(_joinFails - 1, steps.length - 1)];
+      final delay = Duration(milliseconds: base * 1000 + _rand.nextInt(500));
+      liveHealthLog('room.join not answered in ${LiveConstants.wsJoinWatchdog.inSeconds} s '
+          '→ rebuild socket #$_joinFails in ${delay.inMilliseconds} ms');
+      _connGen++; // this socket is finished
+      _isConnected = false;
+      _emit(RealtimeEvent.disconnected());
+      _cleanUp().whenComplete(() {
+        if (_intentionalDisconnect) return;
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(delay, connect);
+      });
+    });
+  }
+
+  /// reconnect_chat_fix: the server answered our room.join on this socket.
+  void _markJoinAnswered(String how) {
+    _joinWatchdog?.cancel();
+    _joinWatchdog = null;
+    if (!_joinConfirmed) liveHealthLog('room.join confirmed by $how (room=${_currentRoomId ?? "-"})');
+    _joinConfirmed = true;
+    _joinFails     = 0;
   }
 
   /// live_stability_v2: room.sync request; [sinceMsgId] asks for the chat
@@ -250,12 +346,24 @@ class RealtimeService {
     _send({'type': 'room.leave', 'room_id': roomId});
     if (_currentRoomId == roomId) _currentRoomId = null;
     if (_joinRoomId == roomId) _joinRoomId = null; // live_stability_v2: next join is real
+    if (_currentRoomId == null) { // reconnect_chat_fix: no watchdog for a left room
+      _joinWatchdog?.cancel();
+      _joinWatchdog = null;
+    }
   }
 
   // ── Chat ───────────────────────────────────────────────────────────────────
 
-  void sendChat(String roomId, String message) {
-    _send({'type': 'chat.message', 'room_id': roomId, 'message': message});
+  /// reconnect_chat_fix: [clientMsgId] (added field) lets the server dedupe a
+  /// resend and answer with chat.ack. Returns false when the socket is down
+  /// (nothing was sent).
+  bool sendChat(String roomId, String message, {String? clientMsgId}) {
+    final up = _isConnected && _channel != null;
+    _send({
+      'type': 'chat.message', 'room_id': roomId, 'message': message,
+      if (clientMsgId != null) 'client_msg_id': clientMsgId,
+    });
+    return up;
   }
 
   // ── Seats ──────────────────────────────────────────────────────────────────
@@ -292,8 +400,11 @@ class RealtimeService {
 
   // ── Video call ─────────────────────────────────────────────────────────────
 
-  void sendCallRequest(String roomId, String userId) {
+  /// reconnect_chat_fix: returns false when the socket is down (not sent).
+  bool sendCallRequest(String roomId, String userId) {
+    final up = _isConnected && _channel != null;
     _send({'type': 'call.request', 'room_id': roomId, 'user_id': userId});
+    return up;
   }
 
   void respondCallRequest(String roomId, String userId, bool accepted) {
@@ -304,6 +415,43 @@ class RealtimeService {
       'accepted': accepted,
     });
   }
+
+  // ── audio_board_v3 (added message types; old servers ignore them) ──────────
+
+  /// Host / admin action; the server checks every permission.
+  void sendModeration(String roomId, String action,
+      {String? userId, int? seatIndex, int? toSeat}) {
+    _send({
+      'type':    'room.mod',
+      'room_id': roomId,
+      'action':  action,
+      if (userId != null && userId.isNotEmpty) 'user_id': int.tryParse(userId) ?? userId,
+      if (seatIndex != null) 'seat_index': seatIndex,
+      if (toSeat != null) 'to_seat': toSeat,
+    });
+  }
+
+  void respondSeatInvite(String roomId, bool accepted) =>
+      _send({'type': 'seat.invite_response', 'room_id': roomId, 'accepted': accepted});
+
+  void cancelSeatRequest(String roomId) =>
+      _send({'type': 'seat.request_cancel', 'room_id': roomId});
+
+  // ── seat_call_fix_v1 ───────────────────────────────────────────────────────
+
+  /// Audio board, Auto Join ON: take the seat directly. Existing message type
+  /// (old and new servers handle it; with Auto Join OFF the server turns it
+  /// into a normal seat request).
+  void sendSeatAutoTake(String roomId, int seatIndex) =>
+      _send({'type': 'seat.auto_take', 'room_id': roomId, 'seat_index': seatIndex});
+
+  /// Video board: the requester cancels his own call request (added type).
+  void cancelCallRequest(String roomId) =>
+      _send({'type': 'call.request_cancel', 'room_id': roomId});
+
+  /// "Music playing" for everybody in the room (title only).
+  void sendMusicState(String roomId, {required bool playing, String? title}) =>
+      _send({'type': 'music.state', 'room_id': roomId, 'playing': playing, 'title': title ?? ''});
 
   void leaveCall(String roomId) {
     _send({'type': 'call.leave', 'room_id': roomId});
@@ -420,6 +568,18 @@ class RealtimeService {
 
       // Don't re-emit 'connected' from server — we emit it ourselves after handshake
       if (type == 'connected') return;
+
+      // reconnect_chat_fix: any answer to our room.join stops the watchdog
+      // (join_ack = new server; room.state = old and new; refusals too).
+      final evRoom = data['room_id']?.toString();
+      if ((type == 'room.join_ack' || type == 'room.state') &&
+          (evRoom == null || evRoom == _currentRoomId)) {
+        _markJoinAnswered(type);
+      } else if (_joinWatchdog != null &&
+          (type == 'room.banned' || type == 'banned' ||
+           (type == 'error' && (data['message']?.toString() ?? '').startsWith('Room ')))) {
+        _markJoinAnswered(type);
+      }
 
       // Server refreshed our expired JWT on reconnect — save new token silently
       // This happens when network switches (mobile data → WiFi) cause reconnect
@@ -539,18 +699,26 @@ class RealtimeService {
     _reconnectTimer = null;
     _isConnected    = false;
 
+    _joinWatchdog?.cancel(); // reconnect_chat_fix
+    _joinWatchdog   = null;
+    _joinConfirmed  = false;
+
     final sub = _sub;
     final ch  = _channel;
     _sub     = null;
     _channel = null;
 
-    try { await sub?.cancel(); } catch (_) {}
-    try { await ch?.sink.close(); } catch (_) {}
+    // reconnect_chat_fix: never wait long for the OLD socket (see _closeQuietly).
+    try {
+      await sub?.cancel().timeout(const Duration(seconds: 2), onTimeout: () {});
+    } catch (_) {}
+    if (ch != null) _closeQuietly(ch);
 
     _cleaning = false;
   }
 
   void dispose() {
+    _healthTimer?.cancel(); // reconnect_chat_fix
     _netSub?.cancel();
     disconnect();
     _controller.close();

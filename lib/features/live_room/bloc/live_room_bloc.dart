@@ -3371,6 +3371,7 @@ import '../../../core/services/agora_service.dart';
 import '../../../core/services/beauty_service.dart';
 import '../../../core/services/foreground_service.dart';
 import '../../../core/services/realtime_service.dart';
+import '../../../core/services/live_end_on_swipe.dart';
 import '../../../core/constants/live_constants.dart';
 import '../widgets/audio_seat_board.dart' show kSeatEmojis;
 import 'package:flutter/foundation.dart' show listEquals;
@@ -3378,6 +3379,7 @@ import 'package:voxa_rtc_engine/voxa_rtc_engine.dart'
     show ConnectionStateType, ConnectionChangedReasonType, LocalAudioStreamState,
          LocalAudioStreamReason, LocalVideoStreamState;
 import '../../party_video/party_video_api.dart';
+import '../music/room_music_controller.dart';
 
 part 'live_room_event.dart';
 part 'live_room_state.dart';
@@ -3445,6 +3447,16 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   // The leave button and the screen's dispose() both send LeaveRoomEvent;
   // run the leave work (WS leave, RTC dispose, host end-room) only once.
   bool   _leaveInProgress = false;
+  // reconnect_chat_fix: the server answers chat / call requests with an ack
+  // (room.join_ack / room.state say so). Old server → old behaviour.
+  bool   _serverChatAck = false;
+  bool   _serverCallAck = false;
+  /// my chat messages without chat.ack yet: client_msg_id → info
+  final Map<String, _PendingChat> _pendingChats = {};
+  bool   _callAckReceived = false;
+  bool   _callRetried     = false;
+  bool   _callResendAfterJoin = false;
+  bool   _joinAckSeen = false; // reset on every new socket
   void Function(Map<String, dynamic>)? onGlobalNotify; // true while host has minimised the app
   String? _previousRoomId;
   // Viewer join watchdog: if the stream has not connected in time we retry
@@ -3526,6 +3538,33 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     on<SetYoutubeUrlEvent>((e, emit) => emit(state.copyWith(partyVideoUrl: e.url)));
     on<UpdateVideoBoxOffsetEvent>((e, emit) =>
         emit(state.copyWith(videoBoxOffset: e.offset)));
+    // audio_board_v3
+    on<RoomModerationEvent>((e, emit) {
+      if (state.roomId.isEmpty) return;
+      _realtime.sendModeration(state.roomId, e.action,
+          userId: e.userId, seatIndex: e.seatIndex, toSeat: e.toSeat);
+    });
+    on<SeatInviteResponseEvent>((e, emit) {
+      _realtime.respondSeatInvite(state.roomId, e.accepted);
+      emit(state.copyWith(clearSeatInvite: true));
+    });
+    on<CancelSeatRequestEvent>((e, emit) {
+      _realtime.cancelSeatRequest(state.roomId);
+      emit(state.copyWith(seatRequestPending: false));
+    });
+    // seat_call_fix_v1: cancel my own video call request
+    on<CancelCallRequestEvent>((e, emit) {
+      if (!state.callRequestPending) return;
+      _callRequestSentAt = null;
+      _realtime.cancelCallRequest(state.roomId);
+      emit(state.copyWith(callRequestPending: false));
+      _toast('Request cancelled', emit);
+    });
+    on<SetAutoJoinEvent>((e, emit) {
+      if (!state.isHost) return;
+      emit(state.copyWith(autoJoinEnabled: e.enabled));
+      _realtime.send({'type': 'room.auto_join', 'room_id': state.roomId, 'enabled': e.enabled});
+    });
   }
 
   // ── live_stability_v2 ─────────────────────────────────────────────────────
@@ -3544,6 +3583,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     // F: a re-join after a reconnect tells the server "I am a call guest".
     if (prev.isMeInCall != next.isMeInCall) {
       _realtime.rejoinInCall = next.isMeInCall;
+      _ownsRejoinFlag = next.isMeInCall; // board_join_fix: only THIS bloc may clear it
       if (!next.isMeInCall) {
         _guestMissingTimer?.cancel();
         _guestMissingTimer = null;
@@ -3804,6 +3844,151 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     }
   }
 
+  // ── audio_board_v3: roles, mute, seat requests, music ─────────────────────
+
+  bool _adminsOnAdmins = true;
+  DateTime? _seatRequestSentAt;
+  bool _ownsRejoinFlag = false;    // board_join_fix: this bloc set rejoinInCall
+  bool _serverAnswersSeatTap = false; // board_join_fix: room.state join_rules
+  DateTime? _seatTapAt;            // board_join_fix: waiting for the server's answer
+  DateTime? _micOnSeatAt;      // seat_call_fix_v1: one mic-on per seat assignment
+  DateTime? _callRequestSentAt; // seat_call_fix_v1: my pending video call request
+
+  /// seat_call_fix_v1: seat.accepted + seat.response for the same seat
+  /// assignment arrive together — switch the mic on only once.
+  Future<void> _micOnForSeatOnce(Emitter<LiveRoomState> emit) async {
+    final now = DateTime.now();
+    if (_micOnSeatAt != null && now.difference(_micOnSeatAt!) < const Duration(seconds: 3)) return;
+    _micOnSeatAt = now;
+    await _micOnForSeat(emit);
+  }
+  /// Server config admins_can_act_on_admins (from room.state).
+  bool get adminsCanActOnAdmins => _adminsOnAdmins;
+
+  RoomMusicController? _music;
+  /// In-app music player (host / seated admins).
+  RoomMusicController get music => _music ??= RoomMusicController(
+        agora: _agora,
+        onPlayingChanged: (playing, title) {
+          if (!isClosed) {
+            add(RealtimeEventReceived(RealtimeEvent(
+                type: '_music.local', data: {'playing': playing, 'title': title})));
+          }
+        },
+      );
+  bool get hasMusic => _music != null;
+
+  /// uids this app has silenced locally because the host/admin muted them.
+  final Set<int> _remoteMutedApplied = {};
+
+  void _toast(String message, Emitter<LiveRoomState> emit) {
+    emit(state.copyWith(modMessage: message));
+    Future.delayed(const Duration(seconds: 3), () {
+      if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_mod.clear', data: {})));
+    });
+  }
+
+  /// New host/admin mute list → my own publishing + listener-side backstop.
+  Future<void> _applyServerMuted(Map<String, String> map, Emitter<LiveRoomState> emit) async {
+    final wasMe = state.serverMuted.containsKey(state.currentUserId);
+    final isMe  = map.containsKey(state.currentUserId);
+    emit(state.copyWith(serverMuted: Map<String, String>.from(map)));
+
+    if (isMe && !wasMe) {
+      // Stop publishing everything (mic AND music); the mic stays off after
+      // an unmute — the user switches it on himself.
+      await _agora.muteLocalAudio(true);
+      await _agora.setServerMuted(true);
+      await _music?.pauseForInterruption();
+      emit(state.copyWith(isMuted: true));
+      _toast(map[state.currentUserId] == 'admin'
+          ? 'You were muted by an admin'
+          : 'You were muted by the host', emit);
+    } else if (!isMe && wasMe) {
+      await _agora.setServerMuted(false);
+      _toast('You can unmute now', emit);
+    }
+
+    // Backstop: silence muted users for THIS listener, restore the others.
+    final want = <int>{
+      for (final id in map.keys)
+        if (id != state.currentUserId) (int.tryParse(id) ?? -1),
+    }..remove(-1);
+    for (final uid in want.difference(_remoteMutedApplied)) {
+      await _agora.setRemoteAudioMuted(uid, true);
+    }
+    for (final uid in _remoteMutedApplied.difference(want)) {
+      await _agora.setRemoteAudioMuted(uid, false);
+    }
+    _remoteMutedApplied
+      ..clear()
+      ..addAll(want);
+  }
+
+  Map<String, String> _parseMuted(Object? raw) {
+    if (raw is! Map) return const {};
+    return {for (final e in raw.entries) e.key.toString(): e.value.toString()};
+  }
+
+  List<SeatRequest> _parseSeatRequests(Object? raw) {
+    if (raw is! List) return state.seatRequests;
+    return raw.whereType<Map>().map((m) => SeatRequest(
+          userId:    m['user_id'].toString(),
+          username:  m['username'] as String? ?? '',
+          avatarUrl: m['avatar'] as String?,
+          seatIndex: (m['seat_index'] as num?)?.toInt() ?? 0,
+          expiresAt: DateTime.now().add(Duration(
+              seconds: (m['expires_in'] as num?)?.toInt() ?? LiveConstants.seatRequestTtl.inSeconds)),
+        )).toList();
+  }
+
+  void _schedulePrune(Duration after) {
+    Future.delayed(after + const Duration(milliseconds: 300), () {
+      if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_seat_requests.prune', data: {})));
+    });
+  }
+
+  /// room.state / room.sync: admins, my role, mutes, requests, music, settings.
+  Future<void> _applyAudioBoardFields(Map<String, dynamic> d, Emitter<LiveRoomState> emit) async {
+    final admins = d['admins'];
+    if (admins is List) {
+      final set = admins.map((x) => x.toString()).toSet();
+      emit(state.copyWith(
+        roomAdminIds: set,
+        roomAdminId: set.contains(state.currentUserId)
+            ? state.currentUserId
+            : (set.isEmpty ? '' : set.last),
+      ));
+    } else if (d['room_admin_id'] != null) {
+      // old server: one admin only
+      final id = d['room_admin_id'].toString();
+      emit(state.copyWith(roomAdminId: id == '0' ? '' : id,
+          roomAdminIds: id == '0' ? const {} : {id}));
+    }
+    if (d.containsKey('muted')) await _applyServerMuted(_parseMuted(d['muted']), emit);
+    if (d['admins_can_act_on_admins'] is bool) _adminsOnAdmins = d['admins_can_act_on_admins'] as bool;
+    if (d['join_rules'] != null) _serverAnswersSeatTap = true; // board_join_fix
+    final settings = d['settings'];
+    if (settings is Map && settings['auto_join'] is bool) {
+      emit(state.copyWith(autoJoinEnabled: settings['auto_join'] as bool));
+    } else if (d['auto_join'] is bool) {
+      emit(state.copyWith(autoJoinEnabled: d['auto_join'] as bool));
+    }
+    if (d.containsKey('seat_requests')) {
+      final list = _parseSeatRequests(d['seat_requests']);
+      emit(state.copyWith(seatRequests: list));
+      if (list.isNotEmpty) _schedulePrune(LiveConstants.seatRequestTtl);
+    }
+    if (d.containsKey('music')) {
+      final m = d['music'];
+      if (m is Map && m['playing'] == true) {
+        emit(state.copyWith(musicInfo: Map<String, dynamic>.from(m)));
+      } else if (state.musicInfo != null && !(hasMusic && music.playing)) {
+        emit(state.copyWith(clearMusicInfo: true));
+      }
+    }
+  }
+
   // ── Join ──────────────────────────────────────────────────────────────────
 
   Future<void> _onJoin(JoinRoomEvent e, Emitter<LiveRoomState> emit) async {
@@ -3822,6 +4007,10 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     _clearPlaceholderTracking(); // no ghost tiles from the previous room
     _recoveringLive = false;
     _resetV2State(); // live_stability_v2
+    // board_join_fix: entering a room = audience; no "I am a call guest" flag
+    // may come from another room or another bloc.
+    _realtime.rejoinInCall = false;
+    _ownsRejoinFlag = false;
     // Reset cancellation flag and create fresh cancel token for this join
     _joinCancelled = false;
     _cancelToken   = CancelToken();
@@ -4107,6 +4296,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           )));
         }
       };
+      // board_join_fix: a remote uid really publishes audio
+      _agora.onRemotePublishing = (uid) {
+        if (!isClosed) {
+          add(RealtimeEventReceived(RealtimeEvent(type: '_agora.publishing', data: {'uid': uid})));
+        }
+      };
       // live_stability_v2: Agora health → this room (through events, never
       // emitting from a callback).
       _agora.onConnectionState = (s, r) {
@@ -4137,6 +4332,10 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           add(RealtimeEventReceived(RealtimeEvent(
               type: '_agora.token', data: {'will_expire': willExpire})));
         }
+      };
+      // audio_board_v3: music file state → the in-app player of THIS room
+      _agora.onMixingState = (s, r) {
+        if (!isClosed) _music?.onMixingState(s, r);
       };
 
       if (token != null && channel != null) {
@@ -4198,6 +4397,19 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     } catch (err) {
       // Ignore cancellation — user swiped away intentionally
       if (err is DioException && err.type == DioExceptionType.cancel) return;
+
+      // audio_board_v3: banned from THIS live (server: 403 code room_banned)
+      if (err is DioException && err.response?.statusCode == 403) {
+        final body = err.response?.data;
+        if (body is Map && body['code'] == 'room_banned') {
+          emit(state.copyWith(
+            isLoading: false,
+            isBanned:  true,
+            banInfo:   BanInfo(reason: body['message'] as String? ?? 'You cannot join this room.'),
+          ));
+          return;
+        }
+      }
 
       final msg = err.toString().toLowerCase();
       if (msg.contains('ended') || msg.contains('404') ||
@@ -4272,6 +4484,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       final status = res['room_status'] as String?;
       liveHealthLog('heartbeat ok (room_status=${status ?? "?"})');
       LiveForegroundService.setHostHeartbeat(roomId); // refresh data for the isolate
+      LiveEndOnSwipe.refreshToken(); // live_auto_end_v1: keep the saved token fresh
       if (status != null && status != 'live' && !isClosed &&
           state.roomId == roomId && !_leaveInProgress) {
         add(RealtimeEventReceived(RealtimeEvent(
@@ -4406,7 +4619,10 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     _clearPlaceholderTracking();
     if (state.isHost) LiveForegroundService.clearHostHeartbeat();
     _stopV2Timers();                 // live_stability_v2
-    _realtime.rejoinInCall = false;
+    if (_ownsRejoinFlag) _realtime.rejoinInCall = false; // board_join_fix: never another bloc's flag
+    _ownsRejoinFlag = false;
+    await _music?.stop();            // audio_board_v3: leaving the room stops the music
+    _remoteMutedApplied.clear();
 
     // Cancel event subscription IMMEDIATELY — critical for feed mode.
     // The 200ms delay was causing old bloc to still receive WS events
@@ -4431,6 +4647,10 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         final reward = result['diamond_reward'] as int? ?? 0;
         if (reward > 0) emit(state.copyWith(diamondReward: reward));
       } catch (_) {}
+      // live_auto_end_v1: ended normally → nothing is sent on a later swipe.
+      // (Stopped AFTER the end request: a swipe during it still ends the live;
+      // the server ends it only once.)
+      LiveEndOnSwipe.stop();
     }
 
     // If user was in a call, send call.leave BEFORE room.leave
@@ -4510,6 +4730,11 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     // live_stability_v2: Android 14+ — start/upgrade the foreground service
     // with the mic/camera types now that the permissions are granted.
     LiveForegroundService.ensureMediaTypes();
+    // live_auto_end_v1: host is live → removing the app from recent apps
+    // ends it (native service; no duplicate start on an RTC re-join)
+    if (state.isHost) {
+      LiveEndOnSwipe.start(roomId: state.roomId, isVideo: state.roomType == RoomType.video);
+    }
     if (_rtcRejoining) {
       // A recovery re-join of the SAME room: keep the user's mute / camera
       // choice and publish again (do not reset to "unmuted").
@@ -4557,6 +4782,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   // Leaving a seat: stop publishing AND mute the mic stream, so nobody can
   // hear this user any more ("after leaving the seat everyone still hears me").
   Future<void> _micOffAfterSeat() async {
+    await _music?.stop(); // audio_board_v3: leaving the seat stops the music
     await _agora.setClientRole(false);
     await _agora.muteLocalAudio(true);
   }
@@ -4575,7 +4801,10 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       if (e.uid == state.hostUid) {
         emit(state.copyWith(remoteHostUid: e.uid, remoteHostCameraOff: false));
       } else {
-        _maybeAddPlaceholder(e.uid, emit); // live_stability
+        // board_join_fix: NOT here any more. voxa reports every participant
+        // (audience too) as "joined", so every viewer became a call tile —
+        // "viewer put into the call by himself". A tile is made only when the
+        // uid really publishes (_agora.publishing / video decoding below).
       }
       // Note: camera state is updated via _onRemoteVideoMuted when Agora
       // reports whether the remote user is publishing video or not.
@@ -4618,6 +4847,8 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     // Remember it: the participant may not be in the list yet (late joiner,
     // room switch) — it is applied when call.joined / room.state adds them.
     _remoteCameraOff[e.uid] = e.isMuted;
+    // board_join_fix: video decoding = this uid really publishes (a guest)
+    if (!e.isMuted && state.roomType == RoomType.video) _maybeAddPlaceholder(e.uid, emit);
     var changed = false;
     final participants = state.callParticipants.map((p) {
       if (p.uid == e.uid && p.isCameraOff != e.isMuted) {
@@ -4934,16 +5165,26 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         ));
 
       case 'seat.request':
+        final newReq = SeatRequest(
+          userId:    ev.data['user_id'].toString(),
+          username:  ev.data['username'] as String? ?? '',
+          avatarUrl: ev.data['avatar']   as String?,
+          seatIndex: ev.data['seat_index'] as int? ?? 0,
+          expiresAt: DateTime.now().add(Duration(seconds:
+              (ev.data['expires_in'] as num?)?.toInt() ?? LiveConstants.seatRequestTtl.inSeconds)),
+        );
         emit(state.copyWith(
-          pendingSeatRequest: SeatRequest(
-            userId:    ev.data['user_id'].toString(),
-            username:  ev.data['username'] as String? ?? '',
-            avatarUrl: ev.data['avatar']   as String?,
-            seatIndex: ev.data['seat_index'] as int? ?? 0,
-          ),
+          pendingSeatRequest: newReq,
+          // audio_board_v3: the request list (host + admins), one per user
+          seatRequests: [
+            ...state.seatRequests.where((r) => r.userId != newReq.userId),
+            newReq,
+          ],
         ));
+        _schedulePrune(newReq.expiresAt.difference(DateTime.now()));
 
       case 'seat.error':
+        _seatTapAt = null; // board_join_fix: answered
         emit(state.copyWith(
           giftError: ev.data['message'] as String? ?? 'Cannot request seat.',
         ));
@@ -4990,9 +5231,151 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         }
         break;
 
-      case 'seat.response':
+      // seat_call_fix_v1: the server's direct-seat answer (Auto Join ON). The
+      // old server sends only this one; the new one also sends seat.response
+      // → the mic is switched on once.
+      case 'seat.accepted':
+        _seatTapAt = null; // board_join_fix: answered
+        liveHealthLog('seat tap answer: assigned (seat ${ev.data['seat_index']})');
         emit(state.copyWith(seatRequestPending: false));
-        if (ev.data['accepted'] == true) await _micOnForSeat(emit);
+        await _micOnForSeatOnce(emit);
+
+      // ── board_join_fix ────────────────────────────────────────────────────
+      case 'seat.request_queued':
+        liveHealthLog('seat tap answer: queued for the host');
+        if (!state.seats.any((s) => s.userId == state.currentUserId)) _startSeatWaiting(emit);
+
+      case '_seat_tap.timeout':
+        if (_seatTapAt == null) break;
+        _seatTapAt = null;
+        liveHealthLog('seat tap answer: none in ${LiveConstants.seatTapAnswerTimeout.inSeconds}s');
+        _toast('No answer from the server. Please try again.', emit);
+
+      case 'seat.response':
+        _seatTapAt = null; // board_join_fix: answered
+        if (ev.data['accepted'] == true) liveHealthLog('seat tap answer: assigned');
+        emit(state.copyWith(seatRequestPending: false));
+        if (ev.data['accepted'] == true) {
+          await _micOnForSeatOnce(emit);
+        } else if (ev.data['reason'] is String) {
+          _toast(ev.data['reason'] as String, emit); // audio_board_v3
+        } else {
+          _toast('Your seat request was declined', emit);
+        }
+
+      // ── audio_board_v3 ────────────────────────────────────────────────────
+      case 'seat.rejected':
+        _seatTapAt = null; // board_join_fix: answered
+        liveHealthLog('seat tap answer: rejected (${ev.data['code'] ?? ev.data['reason'] ?? '-'})');
+        emit(state.copyWith(seatRequestPending: false));
+        _toast(ev.data['reason'] as String? ?? 'Seat already taken', emit);
+
+      case 'seat.request_resolved':
+        final resolvedId = ev.data['user_id']?.toString() ?? '';
+        emit(state.copyWith(
+          seatRequests: state.seatRequests.where((r) => r.userId != resolvedId).toList(),
+          clearSeatRequest: state.pendingSeatRequest?.userId == resolvedId,
+        ));
+
+      case '_seat_requests.prune':
+        final now = DateTime.now();
+        if (state.seatRequests.any((r) => r.expiresAt.isBefore(now))) {
+          emit(state.copyWith(
+              seatRequests: state.seatRequests.where((r) => r.expiresAt.isAfter(now)).toList()));
+        }
+
+      case 'seat.invite':
+        if (state.seats.any((x) => x.userId == state.currentUserId)) break;
+        emit(state.copyWith(pendingSeatInvite: Map<String, dynamic>.from(ev.data)));
+        Future.delayed(LiveConstants.seatInviteTtl, () {
+          if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_seat_invite.expire', data: {})));
+        });
+
+      case '_seat_invite.expire':
+        if (state.pendingSeatInvite != null) emit(state.copyWith(clearSeatInvite: true));
+
+      case 'seat.moved':
+        // The server moved a seated user; move the tile here first so the
+        // old "vacated" event that follows does not switch his mic off.
+        final from = (ev.data['from'] as num?)?.toInt() ?? -1;
+        final to   = (ev.data['to'] as num?)?.toInt() ?? -1;
+        if (from < 0 || to < 0 || from >= state.seats.length || to >= state.seats.length) break;
+        final moved = List<RoomSeat>.from(state.seats);
+        final src = moved[from];
+        moved[to] = RoomSeat.empty(to).copyWith(
+          userId: src.userId, username: src.username, avatarUrl: src.avatarUrl,
+          frameUrl: src.frameUrl, agoraUid: src.agoraUid, giftCoins: src.giftCoins,
+        );
+        moved[from] = RoomSeat.empty(from);
+        emit(state.copyWith(seats: moved));
+
+      case 'room.muted_changed':
+        await _applyServerMuted(_parseMuted(ev.data['all']), emit);
+
+      case 'room.admin_changed':
+        final adminList = (ev.data['admins'] as List?)?.map((x) => x.toString()).toSet();
+        if (adminList != null) {
+          final wasAdmin = state.isRoomAdmin;
+          emit(state.copyWith(
+            roomAdminIds: adminList,
+            roomAdminId: adminList.contains(state.currentUserId)
+                ? state.currentUserId
+                : (adminList.isEmpty ? '' : adminList.last),
+          ));
+          if (!state.isHost && wasAdmin != state.isRoomAdmin) {
+            _toast(state.isRoomAdmin ? 'You are now an admin of this room' : 'You are no longer an admin', emit);
+          }
+        }
+
+      case 'room.settings':
+        if (ev.data['auto_join'] is bool) {
+          emit(state.copyWith(autoJoinEnabled: ev.data['auto_join'] as bool));
+        }
+
+      case 'room.banned_list':
+        emit(state.copyWith(bannedUsers: [
+          for (final u in (ev.data['users'] as List? ?? const []))
+            if (u is Map) Map<String, dynamic>.from(u),
+        ]));
+
+      case 'room.mod_result':
+        final msg = ev.data['message'] as String? ?? '';
+        if (msg.isNotEmpty) _toast(msg, emit);
+
+      case 'music.state':
+        if (ev.data['playing'] == true) {
+          emit(state.copyWith(musicInfo: Map<String, dynamic>.from(ev.data)));
+        } else if (state.musicInfo?['user_id']?.toString() == ev.data['user_id']?.toString()) {
+          emit(state.copyWith(clearMusicInfo: true));
+        }
+
+      case '_music.local':
+        final mPlaying = ev.data['playing'] == true;
+        final mTitle   = ev.data['title'] as String?;
+        emit(state.copyWith(
+          currentMusicTrack: mTitle,
+          isMusicPlaying:    mPlaying,
+          clearMusic:        mTitle == null,
+        ));
+        _realtime.sendMusicState(state.roomId, playing: mPlaying, title: mTitle);
+
+      case '_agora.publishing':
+        // board_join_fix: only a uid that PUBLISHES can get a call tile
+        final pubUid = ev.data['uid'] as int? ?? 0;
+        if (state.roomType == RoomType.video && pubUid != state.hostUid &&
+            pubUid != state.remoteHostUid) {
+          _maybeAddPlaceholder(pubUid, emit);
+        }
+
+      case '_mod.clear':
+        if (state.modMessage != null) emit(state.copyWith(clearModMessage: true));
+
+      case 'room.banned':
+        if (state.isHost) break;
+        emit(state.copyWith(
+          isBanned: true,
+          banInfo: BanInfo(reason: ev.data['message'] as String? ?? 'You cannot join this room.'),
+        ));
 
       case 'pk.random_invite':
       // TARGET host receives this — show the top-right PkInviteOverlay
@@ -5173,13 +5556,27 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
       case 'call.request':
         if (state.isHost) {
+          final reqUserId = ev.data['user_id'].toString();
+          // reconnect_chat_fix: the server re-delivers pending requests after
+          // my re-join → one entry per user, the open dialog stays as it is.
+          if (state.callRequestIds.contains(reqUserId) && state.pendingCallRequest != null) break;
           emit(state.copyWith(
             pendingCallRequest: CallRequest(
-              userId:    ev.data['user_id'].toString(),
+              userId:    reqUserId,
               username:  ev.data['username'] as String? ?? '',
               avatarUrl: ev.data['avatar']   as String?,
             ),
+            // seat_call_fix_v1: open requests (a dialog closes when its
+            // request is decided, cancelled or expires)
+            callRequestIds: {...state.callRequestIds, reqUserId},
           ));
+          final reqTtl = (ev.data['expires_in'] as num?)?.toInt() ?? LiveConstants.callRequestTtl.inSeconds;
+          Future.delayed(Duration(seconds: reqTtl), () {
+            if (!isClosed) {
+              add(RealtimeEventReceived(RealtimeEvent(
+                  type: '_call_request_host.expired', data: {'user_id': reqUserId})));
+            }
+          });
         }
 
       case 'call.joined':
@@ -5267,6 +5664,19 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         }
 
       case 'call.accepted':
+        // seat_call_fix_v1: join ONLY while my request is pending. An accept
+        // that arrives after a reject / my cancel / the expiry, or without a
+        // request (late or duplicate accept, old dialog on the host) used to
+        // put me in the call. Now it is refused and the server is told, so
+        // every phone shows the same state.
+        if (!state.callRequestPending || state.isMeInCall) {
+          if (!state.isMeInCall) {
+            liveHealthLog('call.accepted without a pending request → ignored, call.leave sent');
+            _realtime.leaveCall(state.roomId);
+          }
+          break;
+        }
+        _callRequestSentAt = null;
         emit(state.copyWith(
             isMeInCall: true, callRequestPending: false, isCameraOff: true));
         Future.microtask(() async {
@@ -5279,7 +5689,32 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         });
 
       case 'call.rejected':
+        _callRequestSentAt = null; // seat_call_fix_v1: final — a late accept is ignored
         emit(state.copyWith(callRequestPending: false, callFeedback: 'rejected'));
+
+      // ── seat_call_fix_v1 ──────────────────────────────────────────────────
+      case '_call_request.expired':
+        if (!state.callRequestPending) break;
+        _callRequestSentAt = null;
+        _realtime.cancelCallRequest(state.roomId);
+        emit(state.copyWith(callRequestPending: false));
+        _toast('Request expired', emit);
+
+      case 'call.request_cancelled':
+        // host: the requester cancelled / left → close that request
+        final cancelledId = ev.data['user_id']?.toString() ?? '';
+        emit(state.copyWith(
+          callRequestIds: Set<String>.from(state.callRequestIds)..remove(cancelledId),
+          clearCallRequest: state.pendingCallRequest?.userId == cancelledId,
+        ));
+
+      case '_call_request_host.expired':
+        final expiredId = ev.data['user_id']?.toString() ?? '';
+        if (!state.callRequestIds.contains(expiredId)) break;
+        emit(state.copyWith(
+          callRequestIds: Set<String>.from(state.callRequestIds)..remove(expiredId),
+          clearCallRequest: state.pendingCallRequest?.userId == expiredId,
+        ));
 
       case 'call.full':
         emit(state.copyWith(callRequestPending: false, callFeedback: 'full'));
@@ -5402,14 +5837,28 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       case 'room.admin.changed':
         final adminUid  = ev.data['user_id']?.toString() ?? '';
         final isGranted = ev.data['is_admin'] as bool? ?? false;
-        emit(state.copyWith(roomAdminId: isGranted ? adminUid : ''));
+        // audio_board_v3: keep the admin SET too (the new server also sends
+        // room.admin_changed with the full list right after this).
+        final legacySet = Set<String>.from(state.roomAdminIds);
+        isGranted ? legacySet.add(adminUid) : legacySet.remove(adminUid);
+        emit(state.copyWith(
+          roomAdminId: isGranted ? adminUid : (legacySet.isEmpty ? '' : legacySet.last),
+          roomAdminIds: legacySet,
+        ));
 
       case 'room.admin.status':
       // Current user was granted/revoked admin
         final granted = ev.data['is_admin'] as bool? ?? false;
         if (granted) {
-          emit(state.copyWith(roomAdminId: state.currentUserId));
+          emit(state.copyWith(roomAdminId: state.currentUserId,
+              roomAdminIds: {...state.roomAdminIds, state.currentUserId}));
           // Show notification
+        } else if (state.roomAdminIds.contains(state.currentUserId) ||
+            state.roomAdminId == state.currentUserId) {
+          // audio_board_v3: revoke was ignored before
+          final left = Set<String>.from(state.roomAdminIds)..remove(state.currentUserId);
+          emit(state.copyWith(roomAdminIds: left,
+              roomAdminId: left.isEmpty ? '' : left.last));
         }
 
       case 'room.auto_join':
@@ -5495,6 +5944,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         emit(state.copyWith(hostReconnecting: false, liveRecovering: false, waitingForHost: false));
 
       case 'connected':
+        _joinAckSeen = false; // reconnect_chat_fix
         if (_roomJoinSent && !_leaveInProgress) {
           // RealtimeService already re-sent room.join (→ room.state replaces the
           // participant list). live_stability_v2: ONE room.sync a moment later
@@ -5506,15 +5956,73 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           _postConnectSync = Timer(LiveConstants.syncAfterConnect, () {
             if (!isClosed) add(RealtimeEventReceived(const RealtimeEvent(type: '_post_connect.sync', data: {})));
           });
-          if (state.wsReconnecting) emit(state.copyWith(wsReconnecting: false));
-          // Host still in the background (or back) → tell the new socket.
-          if (state.isHost && _appPaused) {
-            _realtime.send({'type': 'host.away', 'room_id': state.roomId, 'reason': 'background'});
-            _awaySent = true;
-          } else if (state.isHost && _awaySent) {
-            _realtime.send({'type': 'host.back', 'room_id': state.roomId});
-            _awaySent = false;
+          // reconnect_chat_fix: "Reconnecting..." stays until the server
+          // confirms the re-join (room.join_ack / room.state), and host.away /
+          // host.back go out after that (before, they reached the server
+          // before the join and were dropped) — see _onJoinConfirmed.
+        }
+
+      // ── reconnect_chat_fix ────────────────────────────────────────────────
+      case 'room.join_ack':
+        if (ev.data['room_id'] != state.roomId) break;
+        _onJoinConfirmed(ev.data, 'room.join_ack', emit);
+
+      case 'chat.ack':
+        final ackId = ev.data['client_msg_id']?.toString() ?? '';
+        final pend  = _pendingChats[ackId];
+        if (pend == null) break;
+        if (ev.data['ok'] == true) {
+          _pendingChats.remove(ackId);
+          final mid = ev.data['msg_id'];
+          if (mid is int && mid > 0) _rememberChatId(mid); // gap fill never repeats it
+          _setChatStatus(ackId, null, emit);
+        } else if (ev.data['code'] == 'not_in_room') {
+          liveHealthLog('chat: server says not in room → re-join, then resend');
+          pend.needsResend = true;
+          _realtime.joinRoom(state.roomId);
+        } else {
+          pend.resent = true; // silenced / too fast: final, no resend
+          _setChatStatus(ackId, 'failed', emit);
+        }
+
+      case '_chat.ack_timeout':
+        final toId = ev.data['id']?.toString() ?? '';
+        final p = _pendingChats[toId];
+        if (p == null || p.sentAt != ev.data['at']) break;
+        liveHealthLog('chat: no ack in ${LiveConstants.chatAckTimeout.inSeconds} s → not sent');
+        _setChatStatus(toId, 'failed', emit);
+
+      case 'call.request_ack':
+        if (!state.callRequestPending) break;
+        if (ev.data['ok'] == true) {
+          _callAckReceived = true;
+          emit(state.copyWith(callRequestSending: false));
+          if (ev.data['delivered'] == false) {
+            // Kept pending on the server; the host gets it when he is back.
+            _toast('Host is reconnecting, please try again', emit);
+          } else {
+            _toast('Request sent', emit);
           }
+        } else if (ev.data['code'] == 'not_in_room') {
+          liveHealthLog('call request: server says not in room → re-join, then retry');
+          _callResendAfterJoin = true;
+          _realtime.joinRoom(state.roomId);
+        }
+
+      case '_call_request.ack_check':
+        if (!state.callRequestPending || _callAckReceived ||
+            _callRequestSentAt != ev.data['at']) break;
+        if (!_callRetried) {
+          _callRetried = true;
+          liveHealthLog('call request: no ack in ${LiveConstants.callRequestAckTimeout.inSeconds} s → retry once');
+          _realtime.sendCallRequest(state.roomId, state.currentUserId);
+          _scheduleCallAckCheck();
+        } else {
+          liveHealthLog('call request: still no ack → give up');
+          _callRequestSentAt = null;
+          _realtime.cancelCallRequest(state.roomId);
+          emit(state.copyWith(callRequestPending: false, callRequestSending: false));
+          _toast('Host is reconnecting, please try again', emit);
         }
 
       // ── live_stability_v2 ─────────────────────────────────────────────────
@@ -5620,10 +6128,13 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
             liveHealthLog('mic is back after the interruption (call ended)');
             _micInterrupted = false;
             await _reapplyMedia('call ended'); // the user's mute choice again
+            if (!state.amServerMuted) await _music?.resumeAfterInterruption(); // audio_board_v3
           }
           break; // capture is fine
         }
         _micInterrupted = aReason == LocalAudioStreamReason.localAudioStreamReasonInterrupted;
+        // audio_board_v3: a call holds the mic → pause the music, resume after
+        if (_micInterrupted) await _music?.pauseForInterruption();
         final audioBroken = aState == LocalAudioStreamState.localAudioStreamStateFailed ||
             (aState == LocalAudioStreamState.localAudioStreamStateStopped &&
                 aReason != null && aReason != LocalAudioStreamReason.localAudioStreamReasonOk);
@@ -5692,7 +6203,14 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
       case 'room.sync':
         if (ev.data['room_id'] != state.roomId) break;
-        if (state.wsReconnecting) emit(state.copyWith(wsReconnecting: false));
+        // reconnect_chat_fix: only an answer that says "you are in the room"
+        // clears "Reconnecting..." (throttled answers carry in_room too).
+        if (state.wsReconnecting && ev.data['in_room'] != false) {
+          emit(state.copyWith(wsReconnecting: false));
+        }
+        if (state.isHost && ev.data['call_requests'] is List) {
+          _mergeHostCallRequests(ev.data['call_requests'] as List);
+        }
         final syncStatus = ev.data['status'] as String? ?? 'live';
         if (syncStatus != 'live') {
           liveHealthLog('room.sync says room is $syncStatus');
@@ -5717,6 +6235,8 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         }
         // live_stability_v2: throttled answer (new server) carries no state.
         if (ev.data['throttled'] == true) break;
+        // audio_board_v3: admins, mutes, auto join, music, requests
+        if (ev.data.containsKey('admins')) await _applyAudioBoardFields(ev.data, emit);
         if (state.waitingForHost) {
           // The room is live again (reopen event lost) → stop waiting.
           _waitHostTimer?.cancel();
@@ -5785,6 +6305,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         }
 
       case 'mod.kicked':
+        // audio_board_v3: clear message (old servers send none)
+        emit(state.copyWith(
+          isBanned: true,
+          banInfo:  BanInfo(reason: ev.data['message'] as String? ?? 'You were removed from this room.'),
+        ));
+
       case 'banned':
         emit(state.copyWith(
           isBanned: true,
@@ -5799,6 +6325,10 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
             eventRoomId != state.roomId) {
           debugPrint('[LiveRoomBloc] Ignoring room.state for wrong room: $eventRoomId != ${state.roomId}');
           break;
+        }
+        _onJoinConfirmed(ev.data, 'room.state', emit); // reconnect_chat_fix
+        if (state.isHost && ev.data['call_requests'] is List) {
+          _mergeHostCallRequests(ev.data['call_requests'] as List);
         }
         final vc      = ev.data['viewer_count'] as int?;
         final rawChat = ev.data['recent_chat']  as List?;
@@ -5928,6 +6458,11 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
           hostFrameUrl:     hostFrameUrl ?? state.hostFrameUrl,
           seatGiftTotals:   seatGiftTotals.isNotEmpty ? seatGiftTotals : state.seatGiftTotals,
         ));
+        // audio_board_v3: admins (was parsed and dropped: late joiners never
+        // saw the admin), my role, mutes, requests, music, settings
+        if (roomAdminId != null || ev.data.containsKey('admins')) {
+          await _applyAudioBoardFields(ev.data, emit);
+        }
     }
   }
 
@@ -5988,7 +6523,16 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
   void _onSendChat(SendChatEvent e, Emitter<LiveRoomState> emit) {
     // Guard: only send if roomId matches current state (prevents wrong-room sends during swipe)
     if (e.roomId != state.roomId) return;
-    _realtime.sendChat(e.roomId, e.message);
+    // reconnect_chat_fix: an id per message → server dedupe + chat.ack.
+    final cmid = 'c${state.currentUserId}_${DateTime.now().microsecondsSinceEpoch}';
+    final sentNow = _realtime.sendChat(e.roomId, e.message, clientMsgId: cmid);
+    final trackAck = _serverChatAck;
+    if (trackAck) {
+      final p = _PendingChat(e.message, DateTime.now());
+      _pendingChats[cmid] = p;
+      if (!sentNow) p.needsResend = true; // socket down → resend after re-join
+      _scheduleChatAckTimeout(cmid, p);
+    }
     // Resolve the current user's frame for the local echo so it matches
     // everywhere else in the room. The host is NEVER inside state.seats
     // (host occupies the separate top slot, not one of the numbered
@@ -6005,7 +6549,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
         ? (nonEmpty(state.hostFrameUrl) ?? nonEmpty(state.currentUserFrame))
         : (nonEmpty(seatFrame) ?? nonEmpty(state.currentUserFrame));
     final echo = ChatMessage(
-      id:        'local_${DateTime.now().millisecondsSinceEpoch}',
+      id:        trackAck ? cmid : 'local_${DateTime.now().millisecondsSinceEpoch}',
       userId:    state.currentUserId,
       username:  state.currentUsername.isNotEmpty ? state.currentUsername : 'You',
       avatarUrl: state.currentUserAvatar,
@@ -6013,10 +6557,98 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       text:      e.message,
       userLevel: state.currentUserLevel,
       createdAt: DateTime.now(),
+      sendStatus: trackAck ? 'pending' : null, // reconnect_chat_fix
     );
     final msgs = List<ChatMessage>.from(state.chatMessages)..add(echo);
     if (msgs.length > 200) msgs.removeAt(0);
     emit(state.copyWith(chatMessages: msgs));
+  }
+
+  // ── reconnect_chat_fix helpers ───────────────────────────────────────────
+
+  void _scheduleChatAckTimeout(String cmid, _PendingChat p) {
+    final at = DateTime.now();
+    p.sentAt = at;
+    Future.delayed(LiveConstants.chatAckTimeout, () {
+      if (!isClosed) {
+        add(RealtimeEventReceived(RealtimeEvent(
+            type: '_chat.ack_timeout', data: {'id': cmid, 'at': at})));
+      }
+    });
+  }
+
+  void _setChatStatus(String cmid, String? status, Emitter<LiveRoomState> emit) {
+    var changed = false;
+    final list = state.chatMessages.map((m) {
+      if (m.id != cmid || m.sendStatus == status) return m;
+      changed = true;
+      return m.withSendStatus(status);
+    }).toList();
+    if (changed) emit(state.copyWith(chatMessages: list));
+  }
+
+  void _scheduleCallAckCheck() {
+    final at = _callRequestSentAt;
+    Future.delayed(LiveConstants.callRequestAckTimeout, () {
+      if (!isClosed) {
+        add(RealtimeEventReceived(RealtimeEvent(
+            type: '_call_request.ack_check', data: {'at': at})));
+      }
+    });
+  }
+
+  /// The server answered my (re-)join: clear "Reconnecting...", tell the
+  /// host state again, resend unconfirmed chat once, retry a call request.
+  void _onJoinConfirmed(Map<String, dynamic> data, String how, Emitter<LiveRoomState> emit) {
+    if (data['chat_ack'] == true) _serverChatAck = true;
+    if (data['call_ack'] == true) _serverCallAck = true;
+    if (!_roomJoinSent || _leaveInProgress) return;
+    if (state.wsReconnecting) {
+      liveHealthLog('re-join confirmed ($how) → Reconnecting label off');
+      emit(state.copyWith(wsReconnecting: false));
+    }
+    // Host: re-assert away / back on the confirmed socket, once per join
+    // (new server: on room.join_ack; old server: on room.state).
+    final reassert = how == 'room.join_ack' || !_joinAckSeen;
+    if (how == 'room.join_ack') _joinAckSeen = true;
+    if (state.isHost && reassert) {
+      if (_appPaused) {
+        _realtime.send({'type': 'host.away', 'room_id': state.roomId, 'reason': 'background'});
+        _awaySent = true;
+      } else if (_awaySent) {
+        _realtime.send({'type': 'host.back', 'room_id': state.roomId});
+        _awaySent = false;
+      }
+    }
+    // Chat: unconfirmed messages of the last 60 s → resend ONCE (same id,
+    // the server drops a copy it already has).
+    final now = DateTime.now();
+    _pendingChats.removeWhere((_, p) => now.difference(p.createdAt) > LiveConstants.chatResendWindow);
+    _pendingChats.forEach((cmid, p) {
+      if (p.resent) return;
+      p.resent = true;
+      p.needsResend = false;
+      liveHealthLog('chat: resend unconfirmed message after re-join');
+      _realtime.sendChat(state.roomId, p.text, clientMsgId: cmid);
+      _setChatStatus(cmid, 'pending', emit);
+      _scheduleChatAckTimeout(cmid, p);
+    });
+    // Call request refused with not_in_room → send it again now.
+    if (_callResendAfterJoin && state.callRequestPending) {
+      _callResendAfterJoin = false;
+      liveHealthLog('call request: re-sent after re-join');
+      _realtime.sendCallRequest(state.roomId, state.currentUserId);
+    }
+  }
+
+  /// Host: pending call requests from room.state / room.sync — one per user.
+  void _mergeHostCallRequests(List raw) {
+    for (final r in raw.whereType<Map>()) {
+      final uid = r['user_id']?.toString() ?? '';
+      if (uid.isEmpty || state.callRequestIds.contains(uid)) continue;
+      add(RealtimeEventReceived(RealtimeEvent(
+          type: 'call.request', data: Map<String, dynamic>.from(r)..['room_id'] = state.roomId)));
+    }
   }
 
   void _onSendGift(SendGiftEvent e, Emitter<LiveRoomState> emit) {
@@ -6040,9 +6672,54 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       _micOffAfterSeat();
     } else if (seat.userId == null) {
       if (state.seats.any((s) => s.userId == state.currentUserId)) return;
-      _realtime.requestSeat(state.roomId, e.seatIndex);
-      emit(state.copyWith(seatRequestPending: true));
+      // audio_board_v3: tapping again while waiting cancels the request
+      if (state.seatRequestPending) {
+        add(CancelSeatRequestEvent());
+        _toast('Seat request cancelled', emit);
+        return;
+      }
+      if (_seatTapAt != null &&
+          DateTime.now().difference(_seatTapAt!) < LiveConstants.seatTapAnswerTimeout) {
+        return; // already waiting for the server's answer
+      }
+      // board_join_fix: ONE event for every tap — seat.auto_take. EVERY
+      // server version decides from its OWN Auto Join value: ON → seats me
+      // now (seat.accepted / seat.response), OFF → turns it into a normal
+      // request for the host (and admins). No local decision from a flag the
+      // app may have missed (that left users on "Waiting for host").
+      liveHealthLog('seat tap → seat.auto_take seat=${e.seatIndex} (server decides)');
+      _realtime.sendSeatAutoTake(state.roomId, e.seatIndex);
+      final tapAt = DateTime.now();
+      _seatTapAt = tapAt;
+      if (!_serverAnswersSeatTap && !state.autoJoinEnabled) {
+        // older server: it never says "queued" → show the waiting state now
+        // (as before), with the 60 s expiry
+        _startSeatWaiting(emit);
+      } else {
+        // new server: wait for its answer (seat.accepted / request_queued /
+        // rejected); never stay stuck
+        Future.delayed(LiveConstants.seatTapAnswerTimeout, () {
+          if (!isClosed && _seatTapAt == tapAt) {
+            add(RealtimeEventReceived(const RealtimeEvent(type: '_seat_tap.timeout', data: {})));
+          }
+        });
+      }
     }
+  }
+
+  /// board_join_fix: the request is QUEUED for the host → waiting state (60 s).
+  void _startSeatWaiting(Emitter<LiveRoomState> emit) {
+    _seatTapAt = null;
+    emit(state.copyWith(seatRequestPending: true));
+    _toast('Seat request sent. Tap an empty seat again to cancel.', emit);
+    final sentAt = DateTime.now();
+    _seatRequestSentAt = sentAt;
+    Future.delayed(LiveConstants.seatRequestTtl, () {
+      if (!isClosed && state.seatRequestPending && _seatRequestSentAt == sentAt) {
+        add(RealtimeEventReceived(const RealtimeEvent(
+            type: 'seat.response', data: {'accepted': false, 'reason': 'Your seat request expired'})));
+      }
+    });
   }
 
   void _onSeatApprove(SeatRequestApproveEvent e, Emitter<LiveRoomState> emit) {
@@ -6132,6 +6809,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
   Future<void> _onToggleMute(ToggleMuteEvent e, Emitter<LiveRoomState> emit) async {
     final muted = !state.isMuted;
+    // audio_board_v3: muted by the host/admin → the user cannot unmute
+    if (!muted && state.amServerMuted) {
+      _toast(state.serverMuted[state.currentUserId] == 'admin'
+          ? 'You were muted by an admin' : 'You were muted by the host', emit);
+      return;
+    }
     await _agora.muteLocalAudio(muted);
     emit(state.copyWith(isMuted: muted));
   }
@@ -6194,13 +6877,33 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       emit(state.copyWith(callFeedback: 'full'));
       return;
     }
-    _realtime.sendCallRequest(state.roomId, state.currentUserId);
-    emit(state.copyWith(callRequestPending: true));
+    // board_join_fix: the ONLY place a call request is sent — the user tapped "Join Call"
+    liveHealthLog('call request sent (user tapped Join Call)');
+    final sentNow = _realtime.sendCallRequest(state.roomId, state.currentUserId);
+    // reconnect_chat_fix: new server → "Sending…" until call.request_ack;
+    // no ack in 5 s → retry once (socket down → re-sent after the re-join).
+    _callAckReceived     = false;
+    _callRetried         = false;
+    _callResendAfterJoin = !sentNow;
+    emit(state.copyWith(callRequestPending: true, callRequestSending: _serverCallAck));
+    // seat_call_fix_v1: the request expires (server: 60 s) — no join after that
+    final sentAt = DateTime.now();
+    _callRequestSentAt = sentAt;
+    if (_serverCallAck) _scheduleCallAckCheck();
+    Future.delayed(LiveConstants.callRequestTtl, () {
+      if (!isClosed && state.callRequestPending && _callRequestSentAt == sentAt) {
+        add(RealtimeEventReceived(const RealtimeEvent(type: '_call_request.expired', data: {})));
+      }
+    });
   }
 
   void _onRespondCall(RespondCallRequestEvent e, Emitter<LiveRoomState> emit) {
     _realtime.respondCallRequest(state.roomId, e.userId, e.accepted);
-    emit(state.copyWith(clearCallRequest: true));
+    emit(state.copyWith(
+      clearCallRequest: true,
+      // seat_call_fix_v1: this request is decided → its dialog closes
+      callRequestIds: Set<String>.from(state.callRequestIds)..remove(e.userId),
+    ));
   }
 
   Future<void> _onLeaveCall(LeaveCallEvent e, Emitter<LiveRoomState> emit) async {
@@ -6221,6 +6924,7 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 
   Future<void> _onCallToggleMute(CallToggleMuteEvent e, Emitter<LiveRoomState> emit) async {
     final muted = !state.isMuted;
+    if (!muted && state.amServerMuted) return; // audio_board_v3
     await _agora.muteLocalAudio(muted);
     emit(state.copyWith(isMuted: muted));
   }
@@ -6334,12 +7038,9 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
       'user_id': e.userId,
       'grant':   e.grant,
     });
-    // Update local state immediately
-    if (e.grant) {
-      emit(state.copyWith(roomAdminId: e.userId));
-    } else if (state.roomAdminId == e.userId) {
-      emit(state.copyWith(roomAdminId: ''));
-    }
+    // audio_board_v3: no optimistic update any more — the server answers with
+    // room.admin.changed (old and new server) and may refuse (admin limit),
+    // which left a wrong "Admin" badge before.
   }
 
   Future<void> close() async {
@@ -6352,7 +7053,15 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
     _syncTimer?.cancel();
     _stopV2Timers();
     if (state.isHost) LiveForegroundService.clearHostHeartbeat();
-    _realtime.rejoinInCall = false;
+    if (_ownsRejoinFlag) _realtime.rejoinInCall = false; // board_join_fix: never another bloc's flag
+    _ownsRejoinFlag = false;
+    // audio_board_v3: release the music player (its stop also ends the mix)
+    final m = _music;
+    _music = null;
+    if (m != null) {
+      if (m.playing) await m.stop();
+      m.dispose();
+    }
     // Full engine release only on bloc close (app exiting or user logout)
     // Normal room transitions use dispose() which only leaves the channel
     // await _agora.release();
@@ -11393,3 +12102,12 @@ class LiveRoomBloc extends Bloc<LiveRoomEvent, LiveRoomState> {
 //     return super.close();
 //   }
 // }
+/// reconnect_chat_fix: one of my chat messages waiting for chat.ack.
+class _PendingChat {
+  _PendingChat(this.text, this.createdAt) : sentAt = createdAt;
+  final String   text;
+  final DateTime createdAt;
+  DateTime       sentAt;
+  bool           resent      = false;
+  bool           needsResend = false;
+}

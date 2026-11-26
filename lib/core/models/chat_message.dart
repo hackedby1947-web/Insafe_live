@@ -10,6 +10,9 @@ class ChatMessage {
   final bool      isSystem;     // true for join/leave/gift notifications
   final String?   systemType;   // 'joined' | 'left' | 'gift'
   final Map<String, dynamic>? meta; // extra data for gift notifications
+  /// reconnect_chat_fix: my own message — null = sent (or old server),
+  /// 'pending' = waiting for chat.ack, 'failed' = not confirmed.
+  final String?   sendStatus;
 
   const ChatMessage({
     required this.id,
@@ -23,7 +26,15 @@ class ChatMessage {
     this.isSystem   = false,
     this.systemType,
     this.meta,
+    this.sendStatus,
   });
+
+  /// reconnect_chat_fix: same message with another send status.
+  ChatMessage withSendStatus(String? status) => ChatMessage(
+        id: id, userId: userId, username: username, avatarUrl: avatarUrl,
+        frameUrl: frameUrl, text: text, userLevel: userLevel, createdAt: createdAt,
+        isSystem: isSystem, systemType: systemType, meta: meta, sendStatus: status,
+      );
 
   factory ChatMessage.fromJson(Map<String, dynamic> j) => ChatMessage(
         id:        j['id']?.toString() ??

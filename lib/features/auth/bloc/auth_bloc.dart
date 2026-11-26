@@ -8,6 +8,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../../../core/api/auth_api.dart';
 import '../../../core/services/realtime_service.dart';
+import '../../../core/services/live_end_on_swipe.dart';
 import '../../../core/models/app_user.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 part 'auth_event.dart';
@@ -226,6 +227,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
   }
 
   Future<void> _onLogout(LogoutEvent e, Emitter<AuthState> emit) async {
+    await LiveEndOnSwipe.stop(); // live_auto_end_v1: forget a saved live + token
     _realtime.disconnect();
     await _storage.delete(key: 'auth_token');
     await _storage.delete(key: _cachedUserKey);

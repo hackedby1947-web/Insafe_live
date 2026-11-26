@@ -55,6 +55,15 @@
         android:foregroundServiceType="microphone|camera"
         android:exported="false"/>
 
+        <!-- live_auto_end_v1: runs while the HOST is live; when the app is
+             removed from the recent apps, onTaskRemoved() ends the live
+             (stopWithTask=false is what makes Android call it). -->
+        <service
+            android:name=".LiveEndOnSwipeService"
+            android:foregroundServiceType="microphone|camera"
+            android:stopWithTask="false"
+            android:exported="false"/>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

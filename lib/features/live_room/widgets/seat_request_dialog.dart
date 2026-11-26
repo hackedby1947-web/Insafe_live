@@ -11,6 +11,21 @@ class SeatRequestDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // audio_board_v3: the host and every admin see the request; when one of
+    // them decides (or it is cancelled / expires) the others' dialog closes.
+    return BlocListener<LiveRoomBloc, LiveRoomState>(
+      listenWhen: (p, c) => p.seatRequests != c.seatRequests,
+      listener: (ctx, s) {
+        final stillOpen = s.seatRequests.any((r) => r.userId == request.userId);
+        if (!stillOpen && (ModalRoute.of(ctx)?.isCurrent ?? false)) {
+          Navigator.of(ctx).pop();
+        }
+      },
+      child: _buildDialog(context),
+    );
+  }
+
+  Widget _buildDialog(BuildContext context) {
     return Container(
       margin:  const EdgeInsets.symmetric(horizontal: 20),
       padding: const EdgeInsets.all(20),

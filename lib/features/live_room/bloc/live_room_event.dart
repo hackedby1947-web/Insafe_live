@@ -242,3 +242,33 @@ class AssignRoomAdminEvent extends LiveRoomEvent {
   final bool   grant; // true = grant, false = revoke
   AssignRoomAdminEvent({required this.userId, required this.grant});
 }
+
+// ── audio_board_v3 ───────────────────────────────────────────────────────────
+/// Host / admin action on a user. action: invite | mute | unmute | remove |
+/// move | kick | ban | unban | make_admin | remove_admin | banned_list.
+/// The SERVER checks every permission.
+class RoomModerationEvent extends LiveRoomEvent {
+  final String action;
+  final String userId;
+  final int?   seatIndex; // invite: preferred seat
+  final int?   toSeat;    // move: target seat
+  RoomModerationEvent(this.action, {this.userId = '', this.seatIndex, this.toSeat});
+}
+
+/// The invited user answers "Join the seat?".
+class SeatInviteResponseEvent extends LiveRoomEvent {
+  final bool accepted;
+  SeatInviteResponseEvent(this.accepted);
+}
+
+/// The requester cancels his own pending seat request.
+class CancelSeatRequestEvent extends LiveRoomEvent {}
+
+/// seat_call_fix_v1: the user cancels his own video call request.
+class CancelCallRequestEvent extends LiveRoomEvent {}
+
+/// Host sets Auto Join ON / OFF (switch in the More menu).
+class SetAutoJoinEvent extends LiveRoomEvent {
+  final bool enabled;
+  SetAutoJoinEvent(this.enabled);
+}

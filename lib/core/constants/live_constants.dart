@@ -72,4 +72,49 @@ class LiveConstants {
     Duration(seconds: 3),
     Duration(seconds: 8),
   ];
+
+  // ── audio_board_v3 ───────────────────────────────────────────────────────
+  /// A seat request / seat invitation expires after this (server: 60 s too).
+  static const seatRequestTtl = Duration(seconds: 60);
+  static const seatInviteTtl  = Duration(seconds: 60);
+
+  /// Music sheet progress bar refresh while the sheet is open.
+  static const musicProgressPoll = Duration(seconds: 1);
+
+  /// Default volumes (0–100) until the user moves the sliders.
+  static const musicDefaultVolume = 60;
+  static const micDefaultVolume   = 100;
+
+  // ── live_auto_end_v1 ─────────────────────────────────────────────────────
+  /// App removed from recent apps → the native End Live request times out
+  /// after this (connect and read each).
+  static const autoEndTimeout = Duration(seconds: 3);
+
+  // ── seat_call_fix_v1 ─────────────────────────────────────────────────────
+  /// A video call request expires after this (server: call_request_ttl 60 s).
+  static const callRequestTtl = Duration(seconds: 60);
+
+  // ── board_join_fix ───────────────────────────────────────────────────────
+  /// Seat tap: no answer from the server in this time → clear error.
+  static const seatTapAnswerTimeout = Duration(seconds: 8);
+
+  // ── reconnect_chat_fix ───────────────────────────────────────────────────
+  /// room.join not answered (room.join_ack / room.state) in this time →
+  /// rebuild the socket (backoff = wsBackoffSeconds).
+  static const wsJoinWatchdog = Duration(seconds: 12);
+
+  /// Health check while in a room: socket down with no reconnect planned, or a
+  /// connect attempt older than wsConnectStuckAfter → start a new attempt.
+  static const wsWatchdog          = Duration(seconds: 12);
+  static const wsConnectStuckAfter = Duration(seconds: 25);
+
+  /// Chat: no chat.ack in this time → the message shows "Not sent".
+  static const chatAckTimeout = Duration(seconds: 6);
+
+  /// Unacked messages younger than this are re-sent ONCE after a reconnect.
+  static const chatResendWindow = Duration(seconds: 60);
+
+  /// Call request: no call.request_ack in this time → retry once, then
+  /// "Host is reconnecting, please try again".
+  static const callRequestAckTimeout = Duration(seconds: 5);
 }

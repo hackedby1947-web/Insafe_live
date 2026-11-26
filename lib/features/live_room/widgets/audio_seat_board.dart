@@ -31,6 +31,11 @@ class AudioSeatBoard extends StatelessWidget {
   final Map<int, String>      seatEmojis;
   final Map<String, int>      seatGiftTotals; // per-user gift totals this session
   final String?               roomAdminId;   // assigned room admin user_id
+  // audio_board_v3
+  final Set<String>           adminIds;      // all admins of this live
+  final Map<String, String>   serverMuted;   // user id → 'host' | 'admin'
+  final bool                  canModerate;   // I am host or admin
+  final void Function(String userId, String? name)? onUserTap;
 
   static const int    _cols        = 4;
   static const int    _maxSeats    = 16;
@@ -48,6 +53,10 @@ class AudioSeatBoard extends StatelessWidget {
     this.host,
     this.seatGiftTotals = const {},
     this.roomAdminId,
+    this.adminIds    = const {},
+    this.serverMuted = const {},
+    this.canModerate = false,
+    this.onUserTap,
   });
 
   @override
@@ -122,9 +131,15 @@ class AudioSeatBoard extends StatelessWidget {
         isHost:        isHost,
         emoji:         seatEmojis[seat.index],
         giftTotal:     seatGiftTotals[seat.userId ?? ''] ?? 0,
-        isAdminSeat:   roomAdminId != null && seat.userId == roomAdminId,
+        isAdminSeat:   seat.userId != null &&
+            ((roomAdminId != null && seat.userId == roomAdminId) || adminIds.contains(seat.userId)),
         onTap:         () => onSeatTap(seat.index),
         onHostAction:  isHost ? (action) => _onHostAction(context, action, seat) : null,
+        // audio_board_v3
+        mutedBy:       seat.userId == null ? null : serverMuted[seat.userId],
+        onUserTap:     (canModerate && onUserTap != null)
+            ? () => onUserTap!(seat.userId!, seat.username)
+            : null,
       ),
     );
   }
@@ -266,6 +281,8 @@ class _SeatTile extends StatelessWidget {
   final ValueChanged<_HostAction>? onHostAction;
   final int                        giftTotal;   // coins received in this room session
   final bool                       isAdminSeat; // true if this seat user is room admin
+  final String?                    mutedBy;     // audio_board_v3: 'host' | 'admin'
+  final VoidCallback?              onUserTap;   // audio_board_v3: host/admin user sheet
 
   const _SeatTile({
     super.key,
@@ -277,18 +294,23 @@ class _SeatTile extends StatelessWidget {
     this.onHostAction,
     this.giftTotal   = 0,
     this.isAdminSeat = false,
+    this.mutedBy,
+    this.onUserTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final isMe       = seat.userId == currentUserId;
     final isOccupied = seat.userId != null;
-    final isTalking  = isOccupied && seat.isSpeaking && !seat.isMuted;
+    final isTalking  = isOccupied && seat.isSpeaking && !seat.isMuted && mutedBy == null;
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque, // whole tile (avatar + name) is tappable
       onTap: () {
-        if (isHost && onHostAction != null) {
+        // audio_board_v3: host / admin tapping someone on a seat → actions
+        if (isOccupied && !isMe && onUserTap != null) {
+          onUserTap!();
+        } else if (isHost && onHostAction != null) {
           _showHostMenu(context);
         } else if (isOccupied && !isMe) {
           // FIX: tapping someone on a seat did nothing for viewers
@@ -344,6 +366,19 @@ class _SeatTile extends StatelessWidget {
                       ),
                       child: const Icon(Icons.add, color: Color(0xFF9B59B6), size: 22),
                     ),
+                  ),
+                ),
+
+              // audio_board_v3: muted by host/admin (orange, bottom-left —
+              // different from the user's own red mic-off icon)
+              if (isOccupied && mutedBy != null)
+                Positioned(
+                  bottom: 0, left: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: const BoxDecoration(
+                        color: Color(0xFFFF9F43), shape: BoxShape.circle),
+                    child: const Icon(Icons.gavel_rounded, size: 10, color: Colors.white),
                   ),
                 ),
 
@@ -435,6 +470,24 @@ class _SeatTile extends StatelessWidget {
               ),
             ),
           ),
+          // audio_board_v3: "Admin" badge text and "Muted by host/admin"
+          if (isOccupied && (mutedBy != null || isAdminSeat))
+            SizedBox(
+              width: 60,
+              child: Text(
+                mutedBy != null
+                    ? (mutedBy == 'admin' ? 'Muted by admin' : 'Muted by host')
+                    : 'Admin',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: mutedBy != null ? const Color(0xFFFF9F43) : const Color(0xFFB37FEB),
+                  fontSize: 8,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
         ],
       ),
     );

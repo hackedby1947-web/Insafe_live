@@ -82,12 +82,14 @@ class SeatRequest {
   final String username;
   final String? avatarUrl;
   final int seatIndex;
+  final DateTime expiresAt; // audio_board_v3: requests expire (server: 60 s)
   SeatRequest({
     required this.userId,
     required this.username,
     this.avatarUrl,
     required this.seatIndex,
-  });
+    DateTime? expiresAt,
+  }) : expiresAt = expiresAt ?? DateTime.now().add(const Duration(seconds: 60));
 }
 
 class LiveRoomState {
@@ -140,6 +142,8 @@ class LiveRoomState {
   final String?      currentUserFrame;    // my own profile frame (chat echo)
   final bool         beautyEnabled;
   final bool         callRequestPending;
+  /// reconnect_chat_fix: request sent, server ack (call.request_ack) not yet here.
+  final bool         callRequestSending;
   final String?      pkChannelId;
   final int?         pkOpponentUid;
   final String?      pkOpponentChannelId;
@@ -168,6 +172,15 @@ class LiveRoomState {
   final bool   hostAway;            // live_stability_v2: viewer — host app is in the background
   final bool   waitingForHost;      // live_stability_v2: viewer — server closed the room, waiting for reopen
   final bool   rtcReconnecting;     // live_stability_v2: MY Agora connection is being recovered
+  // audio_board_v3 ──────────────────────────────────────────────────────────
+  final Set<String>          roomAdminIds;     // all admins of this live
+  final Map<String, String>  serverMuted;      // user id → 'host' | 'admin' (mute by host/admin)
+  final List<SeatRequest>    seatRequests;     // pending (host / admins only)
+  final Map<String, dynamic>? pendingSeatInvite; // "Join the seat?" for me
+  final List<Map<String, dynamic>>? bannedUsers; // last banned list answer
+  final String?              modMessage;       // short info toast
+  final Map<String, dynamic>? musicInfo;       // {user_id, title, playing}
+  final Set<String>          callRequestIds;   // seat_call_fix_v1: host — video call requests still open
   final String? hostFrameUrl;        // host's SVGA frame — visible to late joiners
   final String? roomAdminId;           // user_id of assigned room admin (null if none)
   final bool    isPasswordProtected;   // private room
@@ -178,7 +191,15 @@ class LiveRoomState {
   final Map<String, int> seatGiftTotals;     // per-user gift totals this room session
 
   // True when current user is the assigned room admin
-  bool get isRoomAdmin => roomAdminId == currentUserId && !isHost;
+  bool get isRoomAdmin => (roomAdminId == currentUserId ||
+          roomAdminIds.contains(currentUserId)) && !isHost; // audio_board_v3: many admins
+  /// audio_board_v3: host or admin (the server still checks every action).
+  bool get canModerate => isHost || isRoomAdmin;
+  /// audio_board_v3: a user's role in this room.
+  bool isAdminUser(String? userId) =>
+      userId != null && (roomAdminIds.contains(userId) || roomAdminId == userId);
+  /// audio_board_v3: I am muted by the host / an admin.
+  bool get amServerMuted => serverMuted.containsKey(currentUserId);
 
   const LiveRoomState({
     this.roomId             = '',
@@ -229,6 +250,7 @@ class LiveRoomState {
     this.currentUserFrame,
     this.beautyEnabled         = false,
     this.callRequestPending    = false,
+    this.callRequestSending    = false,
     this.pkChannelId,
     this.pkOpponentChannelId,
     this.pkOpponentToken,
@@ -257,6 +279,14 @@ class LiveRoomState {
     this.hostAway            = false,
     this.waitingForHost      = false,
     this.rtcReconnecting     = false,
+    this.roomAdminIds        = const {},
+    this.serverMuted         = const {},
+    this.seatRequests        = const [],
+    this.pendingSeatInvite,
+    this.bannedUsers,
+    this.modMessage,
+    this.musicInfo,
+    this.callRequestIds      = const {},
     this.hostFrameUrl,
     this.roomAdminId,
     this.isPasswordProtected = false,
@@ -322,6 +352,7 @@ class LiveRoomState {
     String?       currentUserFrame,
     bool?         beautyEnabled,
     bool?         callRequestPending,
+    bool?         callRequestSending,
     String?       pkChannelId,
     String?       pkOpponentChannelId,
     String?       pkOpponentToken,
@@ -357,6 +388,17 @@ class LiveRoomState {
     bool?                  hostAway,
     bool?                  waitingForHost,
     bool?                  rtcReconnecting,
+    Set<String>?           roomAdminIds,
+    Map<String, String>?   serverMuted,
+    List<SeatRequest>?     seatRequests,
+    Map<String, dynamic>?  pendingSeatInvite,
+    bool                   clearSeatInvite = false,
+    List<Map<String, dynamic>>? bannedUsers,
+    String?                modMessage,
+    bool                   clearModMessage = false,
+    Map<String, dynamic>?  musicInfo,
+    bool                   clearMusicInfo = false,
+    Set<String>?           callRequestIds,
     String?                hostFrameUrl,
     String?                roomAdminId,
     bool?                  isPasswordProtected,
@@ -380,6 +422,14 @@ class LiveRoomState {
         hostAway:           hostAway           ?? this.hostAway,
         waitingForHost:     waitingForHost     ?? this.waitingForHost,
         rtcReconnecting:    rtcReconnecting    ?? this.rtcReconnecting,
+        roomAdminIds:       roomAdminIds       ?? this.roomAdminIds,
+        serverMuted:        serverMuted        ?? this.serverMuted,
+        seatRequests:       seatRequests       ?? this.seatRequests,
+        pendingSeatInvite:  clearSeatInvite ? null : (pendingSeatInvite ?? this.pendingSeatInvite),
+        bannedUsers:        bannedUsers        ?? this.bannedUsers,
+        modMessage:         clearModMessage ? null : (modMessage ?? this.modMessage),
+        musicInfo:          clearMusicInfo ? null : (musicInfo ?? this.musicInfo),
+        callRequestIds:     callRequestIds     ?? this.callRequestIds,
         hostFrameUrl:       hostFrameUrl       ?? this.hostFrameUrl,
         roomAdminId:        roomAdminId        ?? this.roomAdminId,
         isPasswordProtected: isPasswordProtected ?? this.isPasswordProtected,
@@ -436,6 +486,7 @@ class LiveRoomState {
         currentUserFrame:   currentUserFrame   ?? this.currentUserFrame,
         beautyEnabled:        beautyEnabled        ?? this.beautyEnabled,
         callRequestPending:   callRequestPending   ?? this.callRequestPending,
+        callRequestSending:   callRequestSending   ?? this.callRequestSending,
         pkChannelId:           pkChannelId           ?? this.pkChannelId,
         pendingPkInvite:       clearPkInvite   ? null : (pendingPkInvite   ?? this.pendingPkInvite),
         pkOpponentChannelId:   clearPkOpponent ? null : (pkOpponentChannelId ?? this.pkOpponentChannelId),

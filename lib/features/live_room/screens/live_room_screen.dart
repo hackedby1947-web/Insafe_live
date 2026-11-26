@@ -4136,7 +4136,6 @@ import '../widgets/pk_invite_overlay.dart';
 import '../widgets/pk_invite_dialog.dart';
 import '../widgets/seat_request_dialog.dart';
 import '../widgets/beauty_panel.dart';
-import '../widgets/music_panel.dart';
 import '../widgets/background_picker_panel.dart';
 import '../widgets/call_participants_overlay.dart';
 import '../widgets/video_layer.dart';
@@ -4145,6 +4144,8 @@ import 'dart:io' show Platform;
 import '../../../core/constants/live_constants.dart';
 import '../../../core/models/realtime_event.dart';
 import '../../../core/services/live_link_handler.dart';
+import '../widgets/room_moderation_sheets.dart'; // audio_board_v3
+import '../music/music_sheet.dart';               // audio_board_v3
 
 class LiveRoomScreen extends StatefulWidget {
   final String  roomId;
@@ -4274,6 +4275,9 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
 
   // class-এর ভেতরে নতুন field
   bool _cameraAutoOffByPause = false;
+  // seat_call_fix_v1: the request whose dialog is already open
+  CallRequest? _shownCallRequest;
+  SeatRequest? _shownSeatRequest;
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
@@ -4401,8 +4405,32 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
             p.hostReconnecting    != c.hostReconnecting ||
             p.pendingPkInvite     != c.pendingPkInvite ||
             p.pkBlocked              != c.pkBlocked ||
-            p.levelUpEvent            != c.levelUpEvent,
+            p.levelUpEvent            != c.levelUpEvent ||
+            // audio_board_v3
+            p.pendingSeatInvite       != c.pendingSeatInvite ||
+            p.modMessage              != c.modMessage,
         listener: (ctx, state) {
+          // audio_board_v3: "Join the seat?" (consent) and short info toasts
+          final v3Invite = state.pendingSeatInvite;
+          if (v3Invite != null) {
+            showDialog(
+              context: ctx,
+              builder: (_) => BlocProvider.value(
+                value: ctx.read<LiveRoomBloc>(),
+                child: SeatInviteDialog(invite: v3Invite),
+              ),
+            );
+          }
+          final v3Msg = state.modMessage;
+          if (v3Msg != null) {
+            ScaffoldMessenger.of(ctx).showSnackBar(SnackBar(
+              content: Text(v3Msg, style: const TextStyle(color: Colors.white)),
+              backgroundColor: const Color(0xFF6C3483),
+              duration: const Duration(seconds: 3),
+              behavior: SnackBarBehavior.floating,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ));
+          }
           //Pk block check
           // if (state.pkBlocked) {
 
@@ -4434,7 +4462,11 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
           }
 
           final seatReq = state.pendingSeatRequest;
-          if (seatReq != null && (state.isHost || state.isRoomAdmin)) {
+          // seat_call_fix_v1: one dialog per seat request (see call request)
+          if (seatReq == null) _shownSeatRequest = null;
+          if (seatReq != null && (state.isHost || state.isRoomAdmin) &&
+              !identical(seatReq, _shownSeatRequest)) {
+            _shownSeatRequest = seatReq;
             showDialog(
               context:            ctx,
               barrierDismissible: false,
@@ -4483,10 +4515,12 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(16),
                       side: const BorderSide(color: Color(0xFFE74C3C))),
-                  title: const Row(children: [
-                    Icon(Icons.block, color: Color(0xFFE74C3C), size: 20),
-                    SizedBox(width: 8),
-                    Text('Banned', style: TextStyle(color: Colors.white)),
+                  title: Row(children: [
+                    const Icon(Icons.block, color: Color(0xFFE74C3C), size: 20),
+                    const SizedBox(width: 8),
+                    // audio_board_v3: a kick is not a ban
+                    Text(reason.contains('removed') ? 'Removed' : 'Banned',
+                        style: const TextStyle(color: Colors.white)),
                   ]),
                   content: Text(
                     state.banInfo?.reason.isNotEmpty == true
@@ -4683,9 +4717,16 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
           }
 
           // Call request dialog for host
+          // seat_call_fix_v1: ONE dialog per request. The listener runs on
+          // many state changes; while a request was pending it opened a new
+          // copy each time, and an "Accept" on a leftover copy put the user
+          // in the call after the host had declined.
           final callReq = state.pendingCallRequest;
+          if (callReq == null) _shownCallRequest = null;
           if (callReq != null && state.isHost &&
-              state.roomType == RoomType.video) {
+              state.roomType == RoomType.video &&
+              !identical(callReq, _shownCallRequest)) {
+            _shownCallRequest = callReq;
             showDialog(
               context:            ctx,
               barrierDismissible: false,
@@ -4923,6 +4964,19 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
               ),
             ),
           ),
+        // board_join_fix: Cancel for the waiting seat request (same look)
+        if (state.seatRequestPending)
+          Positioned(
+            top:  MediaQuery.of(ctx).padding.top + 106,
+            left: 0, right: 0,
+            child: Center(
+              child: TextButton(
+                onPressed: () => ctx.read<LiveRoomBloc>().add(CancelSeatRequestEvent()),
+                child: const Text('Cancel',
+                    style: TextStyle(color: Color(0xFFFFD700), fontSize: 13)),
+              ),
+            ),
+          ),
 
         // ── Live timer (host only) — top LEFT  (video rooms: inside the top bar)
         if (state.isHost && state.roomType != RoomType.video)
@@ -4961,8 +5015,44 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
               seatEmojis:     state.seatEmojis,
               seatGiftTotals: state.seatGiftTotals,
               roomAdminId:    state.roomAdminId,
+              // audio_board_v3
+              adminIds:       state.roomAdminIds,
+              serverMuted:    state.serverMuted,
+              canModerate:    state.canModerate,
+              onUserTap: (userId, name) => RoomUserSheet.show(
+                  ctx, ctx.read<LiveRoomBloc>(), userId: userId, username: name),
               onSeatTap: (i) =>
                   ctx.read<LiveRoomBloc>().add(SeatTapEvent(i)),
+            ),
+          ),
+
+        // ── audio_board_v3: seat requests chip (host / admins) ────────────
+        if (state.roomType == RoomType.audioBoard &&
+            state.canModerate && state.seatRequests.isNotEmpty)
+          Positioned(
+            top:   MediaQuery.of(ctx).padding.top + 94,
+            right: 12,
+            child: _V3Chip(
+              icon:  Icons.front_hand_rounded,
+              label: 'Requests ${state.seatRequests.length}',
+              color: const Color(0xFFFF9F43),
+              onTap: () => SeatRequestsSheet.show(ctx, ctx.read<LiveRoomBloc>()),
+            ),
+          ),
+
+        // ── audio_board_v3: "music playing" for everybody ──────────────────
+        if (state.roomType == RoomType.audioBoard &&
+            state.musicInfo != null && state.musicInfo!['playing'] == true &&
+            state.currentMusicTrack == null)
+          Positioned(
+            top:  MediaQuery.of(ctx).padding.top + 94,
+            left: 12,
+            child: _V3Chip(
+              icon:  Icons.music_note_rounded,
+              label: (state.musicInfo!['title'] as String?)?.isNotEmpty == true
+                  ? state.musicInfo!['title'] as String
+                  : 'Music playing',
+              color: const Color(0xFF9B59B6),
             ),
           ),
 
@@ -5099,41 +5189,16 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
             onSwitchCamera: () =>
                 ctx.read<LiveRoomBloc>().add(SwitchCameraEvent()),
             beautyEnabled:  ctx.read<LiveRoomBloc>().beauty.isEnabled,
-            onMusic: state.isHost
-                ? () {
-              final agora = ctx.read<LiveRoomBloc>().agora;
-              showModalBottomSheet(
-                context:            ctx,
-                isScrollControlled: true,
-                backgroundColor:    Colors.transparent,
-                builder: (_) => BlocProvider.value(
-                  value: ctx.read<LiveRoomBloc>(),
-                  child: MusicPanel(
-                    isPlaying:        state.isMusicPlaying,
-                    currentTrackName: state.currentMusicTrack,
-                    onPlay: (path) async {
-                      await agora.startAudioMix(path);
-                      final name = path.split('/').last;
-                      ctx.read<LiveRoomBloc>().setMusicState(name, true);
-                    },
-                    onPause: () async {
-                      await agora.pauseAudioMix();
-                      ctx.read<LiveRoomBloc>().setMusicState(
-                          state.currentMusicTrack, false);
-                    },
-                    onResume: () async {
-                      await agora.resumeAudioMix();
-                      ctx.read<LiveRoomBloc>().setMusicState(
-                          state.currentMusicTrack, true);
-                    },
-                    onStop: () async {
-                      await agora.stopAudioMix();
-                      ctx.read<LiveRoomBloc>().setMusicState(null, false);
-                    },
-                  ),
-                ),
-              );
-            }
+            // audio_board_v3: the new music player (playlist, repeat,
+            // progress, music + mic volume) for the host and for admins who
+            // sit on a seat (they publish audio). Old MusicPanel kept unused.
+            onMusic: (state.isHost ||
+                    (state.isRoomAdmin &&
+                        state.seats.any((s) => s.userId == state.currentUserId)))
+                ? () => MusicSheet.show(ctx, ctx.read<LiveRoomBloc>().music)
+                : null,
+            onBannedList: (state.canModerate && state.roomType == RoomType.audioBoard)
+                ? () => BannedListSheet.show(ctx, ctx.read<LiveRoomBloc>())
                 : null,
             onScreenShare: (state.isHost && state.roomType == RoomType.audioBoard)
                 ? () => PartyVideoPickerModal.show(ctx)
@@ -5152,8 +5217,9 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
             onMuteCoHost: state.isHost && state.roomType == RoomType.audioBoard
                 ? () => _showMuteCoHostSheet(ctx, state)
                 : null,
+            // audio_board_v3: a real switch with its meaning (host only)
             onAutoJoinToggle: state.isHost && state.roomType == RoomType.audioBoard
-                ? () => ctx.read<LiveRoomBloc>().add(ToggleAutoJoinEvent())
+                ? () => AutoJoinSheet.show(ctx, ctx.read<LiveRoomBloc>())
                 : null,
             onIncreaseSeatCount: state.isHost && state.roomType == RoomType.audioBoard && state.seatCount < 16
                 ? () => _showIncreaseSeatDialog(ctx, state)
@@ -5207,6 +5273,11 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
                 ? () => _requestJoinCall(ctx)
                 : null,
             joinCallPending: state.callRequestPending,
+            joinCallSending: state.callRequestSending, // reconnect_chat_fix
+            // seat_call_fix_v1: tapping "Pending…" cancels my request
+            onCancelJoinCall: state.callRequestPending
+                ? () => ctx.read<LiveRoomBloc>().add(CancelCallRequestEvent())
+                : null,
             onLeaveCall: state.isMeInCall
                 ? () => ctx.read<LiveRoomBloc>().add(LeaveCallEvent())
                 : null,
@@ -5222,7 +5293,10 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
         // ── Music mini-bar (host, when music playing) ─────────────────────────
         // Placed AFTER LiveControls so it is drawn on top of the Share / More
         // floating buttons and receives taps (Pause / Resume / X-Stop).
-        if (state.isHost && state.currentMusicTrack != null)
+        // audio_board_v3: shown on the phone that plays (host or seated
+        // admin); the buttons go through the music player so its playlist,
+        // repeat and "music playing" state stay right.
+        if (state.currentMusicTrack != null && ctx.read<LiveRoomBloc>().hasMusic)
           Positioned(
             bottom: MediaQuery.of(ctx).padding.bottom + 84, // above Share button
             left:   12,
@@ -5230,21 +5304,9 @@ class _LiveRoomScreenState extends State<LiveRoomScreen>
             child: _MusicMiniBar(
               trackName: state.currentMusicTrack!,
               isPlaying: state.isMusicPlaying,
-              onPause: () async {
-                final bloc = ctx.read<LiveRoomBloc>();
-                await bloc.agora.pauseAudioMix();
-                bloc.setMusicState(state.currentMusicTrack, false);
-              },
-              onResume: () async {
-                final bloc = ctx.read<LiveRoomBloc>();
-                await bloc.agora.resumeAudioMix();
-                bloc.setMusicState(state.currentMusicTrack, true);
-              },
-              onStop: () async {
-                final bloc = ctx.read<LiveRoomBloc>();
-                await bloc.agora.stopAudioMix();
-                bloc.setMusicState(null, false);
-              },
+              onPause:  () => ctx.read<LiveRoomBloc>().music.togglePause(),
+              onResume: () => ctx.read<LiveRoomBloc>().music.togglePause(),
+              onStop:   () => ctx.read<LiveRoomBloc>().music.stop(),
             ),
           ),
 
@@ -7330,6 +7392,21 @@ class _CallRequestDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // seat_call_fix_v1: the request was cancelled by the user, expired, or
+    // the user left → this dialog closes (no accept on a dead request).
+    return BlocListener<LiveRoomBloc, LiveRoomState>(
+      listenWhen: (p, c) => p.callRequestIds != c.callRequestIds,
+      listener: (ctx, s) {
+        if (!s.callRequestIds.contains(request.userId) &&
+            (ModalRoute.of(ctx)?.isCurrent ?? false)) {
+          Navigator.of(ctx).pop();
+        }
+      },
+      child: _buildDialog(context),
+    );
+  }
+
+  Widget _buildDialog(BuildContext context) {
     return Container(
       margin:  const EdgeInsets.symmetric(horizontal: 24),
       padding: const EdgeInsets.all(20),
@@ -7695,7 +7772,7 @@ class _ViewersSheetState extends State<_ViewersSheet> {
                       ? const Text('You',
                       style: TextStyle(
                           color: Colors.white38, fontSize: 11))
-                      : widget.isHost
+                      : (widget.isHost || context.read<LiveRoomBloc>().state.canModerate) // audio_board_v3: admins too
                       ? _HostViewerActions(
                     userId:   id,
                     username: username,
@@ -8465,54 +8542,43 @@ class _HostViewerActions extends StatelessWidget {
     );
   }
 
+  // audio_board_v3: the role-aware user sheet (invite to seat, mute, remove,
+  // kick and ban with confirmation, make/remove admin for the host).
   void _show(BuildContext context) {
-    showModalBottomSheet(
-      context:         context,
-      backgroundColor: const Color(0xFF1A0A2E),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
-      builder: (_) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 40, height: 4,
-              margin: const EdgeInsets.symmetric(vertical: 10),
-              decoration: BoxDecoration(
-                  color: Colors.white24,
-                  borderRadius: BorderRadius.circular(2)),
-            ),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(username,
-                  style: const TextStyle(
-                      color: Colors.white54, fontSize: 12)),
-            ),
-            ListTile(
-              leading: const Icon(Icons.close,
-                  color: Color(0xFFE74C3C), size: 22),
-              title:   const Text('Kick from room',
-                  style: TextStyle(
-                      color: Color(0xFFE74C3C), fontSize: 14)),
-              onTap: () {
-                Navigator.pop(context);
-                bloc.add(KickFromRoomEvent(userId));
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.block,
-                  color: Colors.red.shade900, size: 22),
-              title:   Text('Ban from room',
-                  style: TextStyle(
-                      color: Colors.red.shade900, fontSize: 14)),
-              onTap: () {
-                Navigator.pop(context);
-                bloc.add(BanFromRoomEvent(userId));
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+    RoomUserSheet.show(context, bloc, userId: userId, username: username);
+  }
+}
+
+
+// ── audio_board_v3: small status / action chip (dark purple style) ──────────
+class _V3Chip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+  const _V3Chip({required this.icon, required this.label, required this.color, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 170),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.black54,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: color.withValues(alpha: 0.8)),
         ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 14, color: color),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(label,
+                maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Colors.white, fontSize: 11)),
+          ),
+        ]),
       ),
     );
   }
